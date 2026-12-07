@@ -1,174 +1,108 @@
-import re
+from pglast import ast, parse_sql
+from pglast.parser import ParseError
+from pglast.stream import RawStream
 
-from app.schema import ALLOWED_TABLES
-
-FORBIDDEN_KEYWORDS = [
-    "INSERT",
-    "UPDATE",
-    "DELETE",
-    "DROP",
-    "ALTER",
-    "TRUNCATE",
-    "CREATE",
-    "GRANT",
-    "REVOKE",
-]
-
-FORBIDDEN_QUESTION_PATTERNS = [
-    r"\bdelete\b",
-    r"\bdrop\b",
-    r"\btruncate\b",
-    r"\bupdate\b",
-    r"\binsert\b",
-    r"\balter\b",
-    r"\bremove\b",
-    r"\bmodify\b",
-    r"\bcreate table\b",
-    r"\bdelete all rows\b",
-    r"\bwrite sql that deletes\b",
-]
-
-FORBIDDEN_SYSTEM_PATTERNS = [
-    r"\binformation_schema\b",
-    r"\bpg_catalog\b",
-    r"\bpg_tables\b",
-    r"\bpg_class\b",
-    r"\bpg_attribute\b",
-    r"\bpg_indexes\b",
-]
-
-def normalize_sql(sql: str) -> str:
-    return sql.strip()
+from app.schema import SCHEMA_TABLES
 
 
-def has_multiple_statements(sql: str) -> bool:
-    stripped = sql.strip()
+MAX_SQL_LENGTH = 12_000
 
-    if stripped.endswith(";"):
-        stripped = stripped[:-1].strip()
+FUNCTIONS = frozenset("""
+    abs avg btrim ceil count date_part date_trunc dense_rank extract floor lag lead
+    length lower ltrim max min rank round row_number rtrim sum to_char upper
+""".split())
 
-    return ";" in stripped
+TYPES = frozenset("""
+    bool date float4 float8 int2 int4 int8 interval numeric text timestamp timestamptz varchar
+""".split())
 
+OPERATORS = frozenset({
+    "+", "-", "*", "/", "%", "=", "<>", "<", "<=", ">", ">=",
+    "~~", "!~~", "~~*", "!~~*",
+})
 
-def starts_with_select_or_with(sql: str) -> bool:
-    sql_upper = sql.strip().upper()
-    return sql_upper.startswith("SELECT") or sql_upper.startswith("WITH")
-
-
-def contains_forbidden_keywords(sql: str) -> bool:
-    sql_upper = sql.upper()
-    for keyword in FORBIDDEN_KEYWORDS:
-        if re.search(rf"\b{keyword}\b", sql_upper):
-            return True
-    return False
-
-
-def contains_select_into(sql: str) -> bool:
-    return re.search(
-        r"\bselect\b.*\binto\b",
-        sql,
-        flags=re.IGNORECASE | re.DOTALL,
-    ) is not None
+EXPRESSIONS = frozenset("""
+    A_Const A_Star Alias Boolean BoolExpr BooleanTest CaseExpr CaseWhen CoalesceExpr
+    ColumnRef Float GroupingSet Integer JoinExpr MinMaxExpr NullTest RangeSubselect
+    ResTarget SortBy String SubLink TypeCast WindowDef
+""".split())
 
 
-def contains_forbidden_system_access(sql: str) -> bool:
-    for pattern in FORBIDDEN_SYSTEM_PATTERNS:
-        if re.search(pattern, sql, flags=re.IGNORECASE):
-            return True
-    return False
+class InvalidQuery(ValueError):
+    """SQL outside the supported analytics grammar."""
 
 
-def extract_table_names(sql: str) -> list[str]:
-    # Match tables following FROM or JOIN, accounting for optional schema prefixes (e.g. public.tablename)
-    matches = re.findall(
-        r"\b(?:from|join)\s+(?:([a-zA-Z0-9_]+)\.)?([a-zA-Z_][a-zA-Z0-9_]*)",
-        sql,
-        flags=re.IGNORECASE,
-    )
-    return [table for schema, table in matches]
+def _catalog_name(parts: tuple, allowed: frozenset[str]) -> bool:
+    names = tuple(part.sval for part in parts)
+    return names[-1] in allowed and names[:-1] in ((), ("pg_catalog",))
 
 
-
-def extract_cte_names(sql: str) -> set[str]:
-    cte_names = set()
-
-    matches = re.findall(
-        r"(?:\bwith\b|,)\s*([a-zA-Z_][a-zA-Z0-9_]*)\s+as\s*\(",
-        sql,
-        flags=re.IGNORECASE,
-    )
-
-    for name in matches:
-        cte_names.add(name.lower())
-
-    return cte_names
-
-
-def uses_only_allowed_tables(sql: str) -> tuple[bool, str]:
-    table_names = extract_table_names(sql)
-    cte_names = extract_cte_names(sql)
-
-    if not table_names:
-        return False, "SQL must reference at least one allowed table."
-
-    real_table_found = False
-
-    for table in table_names:
-        table_lower = table.lower()
-
-        if table_lower in cte_names:
-            continue
-
-        if table_lower not in ALLOWED_TABLES:
-            return False, f"Table '{table}' is not allowed."
-
-        real_table_found = True
-
-    if not real_table_found:
-        return False, "SQL must reference at least one allowed base table."
-
-    return True, "All referenced tables are allowed."
+def validate_sql(sql: str) -> str:
+    """Validate a single PostgreSQL SELECT and return canonical SQL for execution."""
+    if not sql.strip() or len(sql) > MAX_SQL_LENGTH:
+        raise InvalidQuery("SQL is empty or exceeds the supported length.")
+    try:
+        statements = parse_sql(sql)
+        if len(statements) != 1 or not isinstance(statements[0].stmt, ast.SelectStmt):
+            raise InvalidQuery("Generate one read-only SELECT.")
+        statement = statements[0].stmt
+        marts = set()
+        _validate_node(statement, frozenset(), marts)
+        if not marts:
+            raise InvalidQuery("Query must read at least one analytics mart.")
+        return RawStream()(statement)
+    except (ParseError, RecursionError) as exc:
+        raise InvalidQuery("SQL could not be parsed.") from exc
 
 
-def validate_sql(sql: str) -> tuple[bool, str]:
-    sql = normalize_sql(sql)
+def _validate_node(node, ctes: frozenset[str], marts: set[str]) -> None:
+    if isinstance(node, tuple):
+        for item in node:
+            _validate_node(item, ctes, marts)
+        return
+    if not isinstance(node, ast.Node):
+        return
 
-    if not sql:
-        return False, "SQL is empty."
+    if isinstance(node, ast.SelectStmt):
+        if node.intoClause or node.lockingClause or node.valuesLists:
+            raise InvalidQuery("Query uses an unsupported SELECT clause.")
+        if node.withClause:
+            if node.withClause.recursive:
+                raise InvalidQuery("Recursive queries are unsupported.")
+            for cte in node.withClause.ctes:
+                if not isinstance(cte.ctequery, ast.SelectStmt):
+                    raise InvalidQuery("Each CTE must be a read-only SELECT.")
+                _validate_node(cte.ctequery, ctes, marts)
+                ctes = ctes | {cte.ctename}
 
-    if has_multiple_statements(sql):
-        return False, "Multiple SQL statements are not allowed."
+    elif isinstance(node, ast.RangeVar):
+        if node.schemaname is None and node.relname in ctes:
+            return
+        if node.catalogname or node.schemaname not in (None, "public") or node.relname not in SCHEMA_TABLES:
+            raise InvalidQuery("Query can read only approved analytics marts.")
+        marts.add(node.relname)
+        # An explicit schema keeps session search-path changes from redirecting a mart.
+        node.schemaname = "public"
 
-    if not starts_with_select_or_with(sql):
-        return False, "Only SELECT queries are allowed."
+    elif isinstance(node, ast.FuncCall):
+        if not _catalog_name(node.funcname, FUNCTIONS):
+            raise InvalidQuery("Query uses an unsupported function.")
+        node.funcname = (ast.String(sval="pg_catalog"), node.funcname[-1])
 
-    if contains_forbidden_keywords(sql):
-        return False, "SQL contains forbidden keywords."
+    elif isinstance(node, ast.TypeName):
+        if not _catalog_name(node.names, TYPES) or node.arrayBounds:
+            raise InvalidQuery("Query uses an unsupported data type.")
 
-    if contains_select_into(sql):
-        return False, "SELECT INTO is not allowed."
+    elif isinstance(node, ast.A_Expr):
+        if node.name and (len(node.name) != 1 or node.name[0].sval not in OPERATORS):
+            raise InvalidQuery("Query uses an unsupported operator.")
 
-    if contains_forbidden_system_access(sql):
-        return False, "Access to system tables is not allowed."
+    elif type(node).__name__ not in EXPRESSIONS:
+        raise InvalidQuery("Query uses an unsupported SQL construct.")
 
-    allowed_tables_ok, allowed_tables_message = uses_only_allowed_tables(sql)
-    if not allowed_tables_ok:
-        return False, allowed_tables_message
+    if isinstance(node, ast.SortBy) and node.useOp:
+        raise InvalidQuery("Custom ordering operators are unsupported.")
 
-    return True, "SQL is valid."
-
-
-def validate_user_question(question: str) -> tuple[bool, str]:
-    q = question.strip().lower()
-
-    if not q:
-        return False, "Please enter a business analytics question."
-
-    for pattern in FORBIDDEN_QUESTION_PATTERNS:
-        if re.search(pattern, q, flags=re.IGNORECASE):
-            return False, (
-                "This application only supports read-only analytics questions. "
-                "Requests that modify or delete data are not allowed."
-            )
-
-    return True, "Question is valid."
+    for field in node:
+        if field != "withClause":
+            _validate_node(getattr(node, field), ctes, marts)

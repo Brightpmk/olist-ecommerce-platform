@@ -1,61 +1,52 @@
-version: '3.8'
-
 services:
   db:
     image: postgres:15-alpine
-    container_name: olist_db
     environment:
-      POSTGRES_DB: ai_analytics_ecommerce
+      POSTGRES_DB: ${DB_NAME:-ai_analytics_ecommerce}
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres_password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:?Set WAREHOUSE_DB_PASSWORD in .env}
+      ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD:?Set ANALYTICS_DB_PASSWORD in .env}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./db:/opt/olist-db:ro
+      - ./db/docker-init.sh:/docker-entrypoint-initdb.d/10-olist.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d ai_analytics_ecommerce"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
   etl:
     build: .
-    container_name: olist_etl
     depends_on:
       db:
         condition: service_healthy
     volumes:
       - ./data:/app/data
-      - ./outputs:/app/outputs
     environment:
       DB_HOST: db
       DB_PORT: 5432
-      DB_NAME: ai_analytics_ecommerce
-      DB_USER: postgres
-      DB_PASSWORD: postgres_password
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
-      MODEL_NAME: gpt-4o-mini
+      DB_NAME: ${DB_NAME:-ai_analytics_ecommerce}
+      WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:?Set WAREHOUSE_DB_PASSWORD in .env}
     command: python main_etl.py
 
   assistant:
     build: .
-    container_name: olist_assistant
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "8501:8501"
-    volumes:
-      - ./data:/app/data
-      - ./outputs:/app/outputs
+      - "127.0.0.1:8501:8501"
     environment:
       DB_HOST: db
       DB_PORT: 5432
-      DB_NAME: ai_analytics_ecommerce
-      DB_USER: postgres
-      DB_PASSWORD: postgres_password
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
-      MODEL_NAME: gpt-4o-mini
+      DB_NAME: ${DB_NAME:-ai_analytics_ecommerce}
+      ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD:?Set ANALYTICS_DB_PASSWORD in .env}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      MODEL_NAME: ${MODEL_NAME:-gpt-4o-mini}
       PYTHONPATH: /app
     command: streamlit run app/main.py --server.port=8501 --server.address=0.0.0.0
 

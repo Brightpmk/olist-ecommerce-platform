@@ -73,6 +73,3 @@ SCHEMA_RELATIONSHIPS: list[str] = [
     "fact_orders.customer_unique_id = dim_customers.customer_unique_id",
     "fact_orders.order_date = dim_date.date",
 ]
-
-ALLOWED_TABLES = set(SCHEMA_TABLES.keys())
-

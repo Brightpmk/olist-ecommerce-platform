@@ -1,55 +1,38 @@
 from app.schema import SCHEMA_RELATIONSHIPS, SCHEMA_TABLES
 
 
-def build_schema_description() -> str:
-    table_sections: list[str] = []
+def build_sql_generation_prompt() -> str:
+    tables = "\n".join(
+        f"public.{table}({', '.join(columns)})" for table, columns in SCHEMA_TABLES.items()
+    )
+    relationships = "\n".join(f"- {relationship}" for relationship in SCHEMA_RELATIONSHIPS)
+    return f"""Translate a business question into one PostgreSQL SELECT against these marts.
 
-    for index, (table_name, columns) in enumerate(SCHEMA_TABLES.items(), start=1):
-        column_lines = "\n".join(f"- {col}" for col in columns)
-        table_sections.append(f"{index}) {table_name}\n{column_lines}")
-
-    relationships = "\n".join(f"- {join_condition}" for join_condition in SCHEMA_RELATIONSHIPS)
-
-    return f"""
-You are generating PostgreSQL SQL for an e-commerce analytics application.
-
-Available tables and columns:
-
-{chr(10).join(table_sections)}
+Allowed tables and columns:
+{tables}
 
 Relationships:
 {relationships}
 
-Business guidance:
-- Default revenue KPIs filter is_delivered = 1 and include freight. Use fact_orders.order_revenue for order-level KPIs, and fact_sales.revenue for item, category, and seller metrics. fact_sales.price excludes freight.
-- Freight cost should come from fact_sales.freight_value.
-- Monthly trends should use fact_orders.order_date, or join with dim_date (which contains calendar dimensions like year, month, quarter, day_of_week).
-- Category names should use dim_products.product_category_name_english when available.
-- For customer location distribution, use dim_customers.customer_state or dim_customers.customer_city.
-- For RFM customer segmentation queries (e.g. Champions, Loyal, At Risk), query dim_customers' rfm_segment, recency, frequency, monetary, or rfm_score fields.
-- For reviews and delivery, use fact_orders. For the late rate, filter to delivered orders and average is_late_delivery, which is null when delivery timing is unknown.
-- For payment analysis, use fact_orders. order_total_payment_value is null when payment data is missing. payment_type_nunique is a count of types per order.
-- For seller analysis, use dim_sellers joined via fact_sales.seller_id.
+Metric rules:
+- fact_orders has one row per order. fact_sales has one row per order item. Avoid repeating
+  order-level revenue, payment, delivery or review values in an item-grain aggregation.
+- Use is_delivered = 1 for default sales KPIs. order_revenue (orders) and revenue (items)
+  include freight. price excludes freight. Use order_date for purchase-date trends.
+- order_total_payment_value is null when there are no payments. Keep it separate from
+  sales revenue. payment_type_nunique counts types per order. Type names are unavailable.
+- For late delivery rate, filter delivered orders and average is_late_delivery. A null
+  value means the outcome is unknown. review_score is the latest scored review per order.
+- Count distinct customer_unique_id for people. dim_customers contains one row per person
+  and supplies customer location and RFM segments. Use English category names.
 
-SQL generation rules:
-- Generate exactly one SQL query.
-- Use PostgreSQL syntax.
-- Only generate SELECT queries.
-- Do not generate INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE, CREATE, GRANT, or REVOKE.
-- Do not generate multiple statements.
-- Use readable aliases.
-- Add ORDER BY when useful.
-- Add LIMIT 100 for non-aggregated detailed row outputs.
-- Return only raw SQL. No markdown. No explanation. No code fences.
-""".strip()
-
-
-def build_sql_generation_prompt(user_question: str) -> str:
-    return f"""
-{build_schema_description()}
-
-User business question:
-{user_question}
-
-Return only the SQL query.
-""".strip()
+Output a JSON object with exactly one key, sql. Use a SQL string for a supported question.
+Use {{"sql": null}} when the question can't be answered from these marts or would need a
+write or unavailable detail. Avoid guessing fields, metrics, filters, or business meaning.
+Use ordinary SELECT expressions, nonrecursive CTEs, joins, casts and common aggregates.
+Avoid functions other than abs, avg, ceil, count, date_part, date_trunc, dense_rank,
+extract, floor, lag, lead, length, lower, max, min, rank, round, row_number, sum, to_char,
+trim and upper. Return one aggregate row for a total, count, or rate unless the question
+asks for a breakdown. A date filter never implies grouping. For a requested monthly
+breakdown, return the period as date_trunc('month', order_date)::date and order by it.
+Use unique output column names. Return JSON only."""

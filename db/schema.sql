@@ -1,4 +1,13 @@
 -- Source tables only. dbt owns the analytical relations.
+CREATE TABLE IF NOT EXISTS public.warehouse_refresh (
+    singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
+    state TEXT NOT NULL CHECK (state IN ('waiting', 'building', 'ready', 'failed')),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+INSERT INTO public.warehouse_refresh (state) VALUES ('waiting')
+ON CONFLICT (singleton) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS public.customers (
     customer_id TEXT PRIMARY KEY,
     customer_unique_id TEXT NOT NULL,

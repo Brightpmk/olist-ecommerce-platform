@@ -1,13 +1,15 @@
-from app.prompt_builder import build_schema_description
-from app.schema import ALLOWED_TABLES, SCHEMA_TABLES
+from app.evaluation import EXAMPLES
+from app.prompt_builder import build_sql_generation_prompt
+from app.schema import SCHEMA_TABLES
+from app.validator import validate_sql
 
 
-def test_allowed_tables_match_schema_tables():
-    assert ALLOWED_TABLES == set(SCHEMA_TABLES.keys())
+def test_generation_prompt_contains_all_supported_marts():
+    prompt = build_sql_generation_prompt()
+    for table in SCHEMA_TABLES:
+        assert f"public.{table}(" in prompt
 
 
-def test_prompt_mentions_all_allowed_tables():
-    schema_text = build_schema_description()
-
-    for table_name in ALLOWED_TABLES:
-        assert f") {table_name}" in schema_text
+def test_reference_queries_are_accepted_by_application():
+    for example in EXAMPLES:
+        assert validate_sql(example.reference_sql)

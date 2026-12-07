@@ -6,6 +6,6 @@ etl/validate.py rejects conflicting rows at the declared source keys. It checks 
 
 The JSON report at data/processed/data_quality_report.json records raw counts, cleaned counts, rows removed, and cleaned null counts per source. The report describes the prepared snapshot and can exist even if loading or dbt fails.
 
-Source table initialization and replacement share one PostgreSQL transaction. The loader preserves existing source schemas and leaves any retired tables from earlier versions in place. dbt builds and tests the marts after source commit. A failed dbt build can leave marts at different refresh states. After correcting the failure, rebuild with `uv run --env-file .env dbt build --project-dir dbt --profiles-dir dbt` using the same database environment as the loader.
+Source replacement shares one PostgreSQL transaction with its readiness update. The loader preserves existing source schemas and leaves retired tables in place. dbt builds and tests the marts after source commit. Models publish separately. After correcting a failed build, rerun the Prefect flow so consumers see the new readiness status. See [local warehouse operations](application_operations.md).
 
 The dbt generic and singular tests cover required fields, model and source grains, relationships, and item, order, and payment reconciliation. See dbt/models/marts/schema.yml and dbt/tests/.

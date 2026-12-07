@@ -23,3 +23,5 @@ models:
     marts:
       +materialized: table
       +schema: public
+      +grants:
+        select: [olist_analytics]

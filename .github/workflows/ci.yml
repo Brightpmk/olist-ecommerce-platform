@@ -1,35 +1,44 @@
-name: CI/CD Pipeline
+name: Tests
 
 on:
   push:
-    branches:
-      - main
-      - master
-      - 'feature/*'
+    branches: [main, master, 'feature/*']
   pull_request:
-    branches:
-      - main
-      - master
+    branches: [main, master]
 
 jobs:
   test:
-    name: Run Unit Tests
     runs-on: ubuntu-latest
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 55433
+      DB_NAME: olist_test_ci
+      OLIST_TEST_POSTGRES: '1'
+      DBT_SEND_ANONYMOUS_USAGE_STATS: 'false'
+      PREFECT_LOGGING_LEVEL: WARNING
 
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v3
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
           python-version: '3.11'
-
-      - name: Install Dependencies
+          version: '0.11.19'
+      - run: uv sync --frozen
+      - name: Start disposable PostgreSQL
         run: |
-          uv sync --frozen
-
-      - name: Run Pytest Suite
+          for name in POSTGRES_PASSWORD WAREHOUSE_DB_PASSWORD ANALYTICS_DB_PASSWORD; do
+            value="$(openssl rand -hex 24)"
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+            export "$name=$value"
+          done
+          docker compose -p olist-ci up -d --wait db
+      - name: Run unit and PostgreSQL integration tests
+        run: uv run --frozen pytest
+      - name: Stop disposable database
+        if: always()
         run: |
-          uv run pytest
+          if docker ps -aq --filter label=com.docker.compose.project=olist-ci | grep -q .; then
+            docker compose -p olist-ci down --volumes
+          fi

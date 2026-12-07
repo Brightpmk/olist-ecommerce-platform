@@ -34,5 +34,8 @@ def load_to_postgres(database_url: str | URL, cleaned: dict[str, pd.DataFrame]) 
                     table, connection, schema="public", if_exists="append",
                     index=False, chunksize=5_000,
                 )
+            connection.execute(text(
+                "UPDATE public.warehouse_refresh SET state = 'building', updated_at = now()"
+            ))
     finally:
         engine.dispose()

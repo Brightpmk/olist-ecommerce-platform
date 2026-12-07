@@ -6,11 +6,10 @@ import os
 import sys
 import pandas as pd
 import matplotlib.pyplot as plt
-from sqlalchemy import create_engine
 
 # Add project root to path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
-from app.config import Config
+from app.db import get_engine, open_read_snapshot
 
 FIGURE_DIR = "outputs/figures"
 TABLE_DIR = "outputs/summary_tables"
@@ -183,15 +182,13 @@ def save_customer_repeat_proxy(order_level: pd.DataFrame) -> None:
 
 
 def main() -> None:
-    ensure_dirs()
-    
-    # Establish direct connection to PostgreSQL
-    engine = create_engine(Config.DATABASE_URL)
-    
     print("Loading datasets from PostgreSQL marts...")
-    order_level = load_order_level_data(engine)
-    sales_data = load_sales_data(engine)
+    with get_engine().begin() as connection:
+        open_read_snapshot(connection)
+        order_level = load_order_level_data(connection)
+        sales_data = load_sales_data(connection)
     
+    ensure_dirs()
     print("Generating monthly KPIs...")
     save_monthly_kpi(order_level)
     

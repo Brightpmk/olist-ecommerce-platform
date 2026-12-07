@@ -3,7 +3,7 @@
 > [!NOTE]
 > **Consolidated Modern Data Stack Platform**
 >
-> This project is a unified platform created by merging three specialized systems into a production-grade Modern Data Stack (MDS):
+> This project is a unified platform created by merging three specialized systems into a locally deployable analytics platform:
 > 1. [**olist-etl-pipeline**](https://github.com/Brightpmk/olist-etl-pipeline) — Data ingestion and validation.
 > 2. [**olist-ecommerce-data-analysis**](https://github.com/Brightpmk/Basic_data-analysis-project_00) — KPI modeling and structured analytics.
 > 3. [**ecommerce-ai-analytics-assistant**](https://github.com/Brightpmk/ecommerce-ai-analytics-assistant) — LLM-powered natural language interface.
@@ -12,65 +12,37 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Database-blue)
 ![dbt](https://img.shields.io/badge/dbt-Analytics--Engineering-orange)
 ![Prefect](https://img.shields.io/badge/Prefect-Orchestrator-red)
-![ChromaDB](https://img.shields.io/badge/ChromaDB-Vector--Cache-lightgrey)
 ![Streamlit](https://img.shields.io/badge/Streamlit-Frontend-red)
 ![OpenAI](https://img.shields.io/badge/LLM-OpenAI-purple)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-An **end-to-end e-commerce analytics platform** built on the **Olist Brazilian E-commerce dataset**. This platform automates ingestion, validates schema constraints, generates analytics marts using dbt, secures query access via a restricted read-only database role, and exposes a Streamlit-based AI assistant with a high-performance semantic query cache.
+An **end-to-end e-commerce analytics platform** built on the **Olist Brazilian E-commerce dataset**. This platform automates ingestion, validates schema constraints, generates analytics marts using dbt, serves six analytics marts through a Streamlit assistant with restricted database access.
 
 ---
 
 ## Architecture
 
+```text
+Olist CSVs -> Prefect -> transactional source tables -> dbt views and tested marts
+                           writer: olist_warehouse
+                                                      |
+                                                      v
+                           reader: olist_analytics <- Streamlit -> OpenAI
 ```
-                           [ Kaggle Raw CSVs ]
-                                    │
-                                    ▼
-       ┌─────────────────────────────────────────────────────────┐
-       │             PREFECT ORCHESTRATION ENGINE                │
-       │                                                         │
-   │ 1. Extract, Clean & Validate CSVs                       │
-   │ 2. Ensure Source Tables Exist                           │
-   │ 3. Replace Source Tables  ──►  [PostgreSQL (public)]     │
-   │ 4. Build & Test dbt Marts ──►  [PostgreSQL (public)]     │
-       └─────────────────────────────────────────────────────────┘
-                                     │
-                                     ▼
-                      ┌─────────────────────────────┐
-                      │    POSTGRESQL WAREHOUSE     │
-                      ├─────────────────────────────┤
-                      │ staging.stg_* (Views)       │
-                      │ public.dim_* (Marts)  ──┐   │
-                      │ public.fact_* (Marts) ──┴───┐
-                      └─────────────────────────────┤
-                                                    │
-                             ┌──────────────────────┘ (Bypasses staging layer)
-                             │ Read-Only User
-                             │ app_analytics_user
-                             ▼
-                      ┌──────┬──────────────────────┐
-                      │    AI ANALYTICS FRONTEND    │
-                      │  (Streamlit App / app.py)   │
-                      └──────────────┬──────────────┘
-                                    │
-                            ┌───────┴───────┐
-                            ▼               ▼
-                    [ ChromaDB Cache ]   [ OpenAI API ]
-                    (Cosine Dist < 0.1)  (gpt-4o-mini)
-```
+
+Database initialization uses an administrator. ETL and dbt share the warehouse writer.
+The assistant and Python reporting use the analytics role and require a ready refresh.
 
 ### Data Lineage (dbt DAG)
 The transformation layer maps staging views to clean analytical dimension and fact marts according to the following DAG:
 
-```
-[stg_orders] ────────┐
-                     ├───► [fact_orders]
-[stg_customers] ─────┘
-                     
-[stg_order_items] ───┐
-[stg_products] ──────┼───► [fact_sales]
-[stg_sellers] ───────┘
+```text
+Orders + customers + items + payments + reviews -> fact_orders
+fact_orders + items                              -> fact_sales
+fact_orders + customers                          -> dim_customers
+products + category translations                -> dim_products
+orders                                           -> dim_date
+sellers                                          -> dim_sellers
 ```
 *(To view the interactive, fully detailed lineage graph and model descriptions, run `dbt docs generate && dbt docs serve` from the `/dbt` folder).*
 
@@ -89,79 +61,12 @@ The transformation layer maps staging views to clean analytical dimension and fa
 - **RFM Customer Segmentation**: Custom analytical SQL metrics calculating Recency, Frequency, and Monetary scores per customer to power marketing insights.
 - **Snapshot marts**: dbt rebuilds the facts and dimensions and runs data tests after the source transaction commits. A failed build can leave marts at different refresh states.
 
-### 🔒 Hardened Database Security
-- **Least-Privilege Role**: Configures a dedicated `app_analytics_user` role restricted exclusively to `SELECT` access on staging views and analytics marts.
-- **Catalog Obfuscation**: Revokes schema usage and select privileges from `pg_catalog` and `information_schema` systems tables to protect database metadata from structural leaks or catalog probing.
+### Database access and assistant
 
-### ⚡ AI Analytics Assistant & Semantic Cache
-- **Semantic Layer Integration (NL-to-SQL)**: Directly targets pre-aggregated, optimized dbt BI Marts (e.g. `fact_orders`, `fact_sales`) rather than raw tables. This minimizes required schema context, significantly saving LLM token costs and reducing database query execution latency.
-- **ChromaDB Semantic Cache**: Local vector store utilizing `text-embedding-3-small` embeddings and a strict $>90\%$ cosine similarity threshold (distance $<0.10$) to skip LLM calls, reduce costs, and serve cached SQL instantly.
-- **Security Validation**: Upgraded regex-based SQL validator in `app/validator.py` that handles schema-qualified table names (e.g., `public.fact_sales`) to guarantee read-only compliance without breaking security boundaries or failing on namespace prefixes.
-- **Auto-Visualization**: Automatically maps query results into visual charts (bar, line, scatter) using Streamlit and Plotly.
-
-#### 🚀 Semantic Cache Optimization (Example Logs)
-* **Cache Miss** (New user query ➔ Embeddings ➔ Call LLM ➔ Cache Write):
-  ```text
-  INFO: Generating embedding for user question: "What is monthly revenue?"
-  INFO: Nearest semantic cache match distance: 0.2851 (Similarity: 71.49%)
-  INFO: Semantic cache MISS. Querying OpenAI GPT model...
-  INFO: Successfully cached new verified query-SQL pair.
-  Latency: ~1.45 seconds | Cost: Standard token usage
-  ```
-* **Cache Hit** (Similar user query ➔ Embeddings ➔ ChromaDB Cosine Lookup ➔ Serve SQL):
-  ```text
-  INFO: Generating embedding for user question: "Show me the monthly revenue trend"
-  INFO: Nearest semantic cache match distance: 0.0432 (Similarity: 95.68%)
-  INFO: Semantic cache HIT! Serving cached SQL statement.
-  Latency: ~0.08 seconds (18x speedup) | Cost: $0.00
-  ```
-
----
-
-## 🌟 Architectural Evolution: From Staging Joins to Semantic Layer
-
-In our initial design, the Streamlit AI Assistant bypassed the compiled dbt marts, executing queries directly against raw staging views. To consolidate the results, the application relied on an ad-hoc, runtime Pandas join layer (`app/join_suggester.py`). This implementation introduced several architectural bottlenecks:
-* **High Latency & Resource Consumption**: Transferring large staging datasets to the application server for in-memory joins led to elevated memory consumption and slow response times.
-* **Redundant Logic & Metrics Drift**: Duplicating relational join definitions across Python code and dbt SQL models compromised our Single Source of Truth (SSOT), creating risks of out-of-sync metrics.
-* **LLM Prompt Bloat**: Exposing the entire staging catalog required sending expansive schemas to the OpenAI API, ballooning token usage and query generation times.
-
-### The Decoupled Semantic Architecture
-
-To resolve these limitations, we underwent a structural refactoring to align the AI Assistant directly with the dbt BI Marts (`public.dim_*` and `public.fact_*`).
-
-```mermaid
-graph TD
-    %% Styling
-    classDef pg fill:#336791,stroke:#fff,stroke-width:2px,color:#fff;
-    classDef dbt fill:#FF6B4A,stroke:#fff,stroke-width:2px,color:#fff;
-    classDef app fill:#FF4B4B,stroke:#fff,stroke-width:2px,color:#fff;
-
-    subgraph Raw Data Ingestion
-        CSV[Kaggle CSVs] -->|Prefect ETL| PG_Stg[(PostgreSQL Staging)]
-    end
-
-    subgraph Analytics Engineering Layer
-        PG_Stg -->|dbt Build| Marts[(dbt BI Marts)]
-        class Marts dbt;
-    end
-
-    subgraph Conversational BI Application
-        Marts -->|Direct Mart Query| App[Streamlit AI Assistant]
-        App -->|Verify Qualified Tables| Val[Upgraded Regex Validator]
-        App <-->|Hit/Miss| Cache[(ChromaDB Cache)]
-        class App,Val app;
-    end
-
-    class PG_Stg pg;
-```
-
-#### Key Engineering Outcomes:
-* **dbt as the 100% Single Source of Truth**: All transactional joins and business metrics (like RFM customer segmentation and aggregated sales) are resolved statically within dbt. Dead Python code and redundant join utilities (`app/join_suggester.py`) have been entirely eliminated.
-* **Minimized Query Context & Lower Token Costs**: The AI Assistant now only requires the metadata schemas of the pre-aggregated dbt marts. This reduction in context-window bloat slashes API token usage and accelerates query synthesis.
-* **Lower DB Latency**: Leverages Postgres index structures on materialized marts rather than executing complex views and runtime Pandas transformations.
-* **Robust Validation**: The SQL security validator in `app/validator.py` is upgraded to cleanly support schema-qualified names (e.g., `public.fact_sales`), securing the DB boundaries while maintaining support for the dbt mart namespace.
-
----
+- The assistant can read the six marts and the refresh-status record. PostgreSQL denies source-table access and writes.
+- One PostgreSQL SELECT is validated with pglast and executed in a read-only transaction with a five-second statement timeout and a 1,000-row display cap.
+- The assistant shows unsupported or failed requests without database error details. Charts are available for simple categorical or time-series results. Sending a small result preview to OpenAI for a summary is optional.
+- Queries are generated per request. Warehouse readiness reflects the most recent pipeline build outcome.
 
 ## Dataset
 
@@ -191,7 +96,7 @@ olist-ecommerce-platform/
 ├── db/
 │   ├── schema.sql                  # Main PostgreSQL transactional schema
 │   ├── init_db.py                  # Database initialization script
-│   └── create_analytics_user.sql   # Hardened read-only analytics role setup
+│   └── bootstrap_roles.sql   # Initialize warehouse and analytics roles
 ├── dbt/                            # dbt Analytics Project
 │   ├── dbt_project.yml             # dbt configuration (schema mappings)
 │   ├── profiles.yml                # Target connection profiles (env-injected)
@@ -210,17 +115,16 @@ olist-ecommerce-platform/
 │   ├── main.py                     # Main dashboard layout and routing
 │   ├── config.py                   # Environment setup configuration loader
 │   ├── db.py                       # DB engine pool and query timeout controller
-│   ├── llm.py                      # GPT query converter & ChromaDB cache lookup
+│   ├── llm.py                      # OpenAI SQL generation
 │   ├── prompt_builder.py           # Context-aware DB prompt building
-│   ├── validator.py                # SQL safety AST whitelist verification
+│   ├── validator.py                # PostgreSQL AST validation
 │   ├── charts.py                   # Plotly charts generation
 │   └── insights.py                 # Summary text generation using GPT
 ├── analysis/
 │   └── scripts/
 │       └── run_analysis.py         # Static reporting (generates graphs)
 ├── data/
-│   ├── raw/                        # Kaggle raw CSV directory
-│   └── chroma_cache/               # Local SQLite ChromaDB persistence folder
+│   └── raw/                        # Kaggle raw CSV directory
 ├── outputs/                        # Figures & summary CSV files output
 ├── tests/                          # Validation and profiling tests
 ├── main_etl.py                     # Prefect flow orchestrator entrypoint
@@ -257,35 +161,32 @@ olist-ecommerce-platform/
 
 ## Database Configuration
 
-1. **Initialize Database and Schema**:
-   Ensure PostgreSQL is running. Create a database named `ai_analytics_ecommerce`.
+Copy [.env.example](.env.example) to a local .env file. Set three distinct passwords:
+POSTGRES_PASSWORD for Docker's administrator, WAREHOUSE_DB_PASSWORD for ETL and dbt,
+and ANALYTICS_DB_PASSWORD for Streamlit and the reporting script. Set OPENAI_API_KEY
+to enable natural-language SQL generation. Passwords previously copied from the
+repository should be rotated. Existing PostgreSQL data volumes keep their original
+administrator password until it is changed in PostgreSQL.
 
-2. **Configure Environment Variables**:
-   Create a `.env` file in the root directory:
-   ```bash
-   copy .env.example .env       # Windows
-   cp .env.example .env         # macOS/Linux
-   ```
+Docker initializes roles on a fresh volume. For an existing project volume, run
+the bootstrap explicitly after updating .env and restarting the service with the
+new environment:
 
-   Configure `.env` using a write-capable database user (like `postgres` or owner) to allow the Prefect ETL flow to load transactional tables and run dbt migrations:
-   ```ini
-   OPENAI_API_KEY=your_openai_key_here
-   MODEL_NAME=gpt-4o-mini
-   DB_HOST=localhost
-   DB_PORT=5432
-   DB_NAME=ai_analytics_ecommerce
-   DB_USER=postgres
-   DB_PASSWORD=your_postgres_password_here
-   ```
+```bash
+docker compose up -d db
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /opt/olist-db/bootstrap_roles.sql'
+```
 
-3. **Deploy Read-Only Security Role (Optional but Recommended)**:
-   After the first successful pipeline run, connect to your database as superuser and execute the role script to create `app_analytics_user`:
-   ```bash
-   psql -U postgres -d ai_analytics_ecommerce -f db/create_analytics_user.sql
-   ```
-   *Note: For highest security, update client connections in Streamlit `.env` configs to run as `app_analytics_user` with password `bright_secure_analytics_pass_2026`.*
+For a local PostgreSQL server, create a dedicated project database. Export the
+two service password variables from your local configuration and run
+`psql -U postgres -d YOUR_DATABASE -f db/bootstrap_roles.sql` as
+the administrator. Bootstrap revokes default PUBLIC privileges within this
+dedicated database, transfers the project tables to the writer, and marks
+the warehouse as waiting. Run the pipeline once after bootstrap.
 
----
+The assistant intentionally retains ordinary catalog visibility. Its database
+grants cover the six marts and refresh status. dbt reapplies mart SELECT grants
+on rebuild. See [local warehouse operations](docs/application_operations.md).
 
 ## Usage
 
@@ -300,12 +201,12 @@ This is the easiest way to launch the entire stack (PostgreSQL, Prefect ETL/dbt 
 
 1. **Build and start the database and web assistant**:
    ```bash
-   docker-compose up --build -d db assistant
+   docker compose up --build -d db assistant
    ```
 
 2. **Trigger the Orchestrated Ingestion & dbt Marts Pipeline**:
    ```bash
-   docker-compose run --rm etl
+   docker compose run --rm etl
    ```
    *Note: This service waits for the database container to be healthy, validates raw inputs, populates the transactional tables, and runs dbt transforms in one go.*
 
@@ -325,7 +226,7 @@ If you prefer to run the components directly on your host machine (with or witho
    ```
 
 2. **Run Standalone dbt Executions**
-   To rebuild and test the marts after a successful source load, run this from the repository root:
+   For dbt development against a separate target database, use this command from the repository root. Run the Prefect flow to publish a successful refresh status:
    ```bash
    uv run --env-file .env dbt build --project-dir dbt --profiles-dir dbt
    ```
