@@ -12,6 +12,8 @@ from app.validator import InvalidQuery, validate_sql
     "SELECT * FROM fact_orders WHERE order_id IN (SELECT order_id FROM fact_sales)",
     "SELECT COUNT(*), ROUND(AVG(is_late_delivery) * 100, 2) FROM public.fact_orders",
     "SELECT EXTRACT(MONTH FROM order_date) FROM fact_orders",
+    "SELECT order_id FROM fact_orders WHERE order_date BETWEEN DATE '2018-04-01' AND DATE '2018-06-30'",
+    "SELECT order_id FROM fact_orders WHERE order_date NOT BETWEEN DATE '2018-04-01' AND DATE '2018-06-30'",
 ])
 def test_read_only_analytics_sql(sql):
     assert "public.fact_orders" in validate_sql(sql)

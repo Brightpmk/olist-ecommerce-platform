@@ -1,14 +1,26 @@
-# Power BI compatibility and migration
+# Power BI warehouse report
 
-The checked-in PBIX and PNGs are historical exports. A copy of the PBIX opened in Power BI Desktop. Inspection of its local Analysis Services model found seven imported tables backed by missing local CSV files: customer_rfm_summary, dim_date_clean, dim_products, fact_sales, kpi_monthly_summary, dim_customers, and dim_sellers. Refreshing the sales partition in that copy failed because its legacy source could not be found. The checked-in report was preserved.
+Open [OlistWarehouseProject.pbip](powerbi/OlistWarehouseProject.pbip) in Power BI Desktop. It retains the executive, product, delivery, and customer segmentation pages from the historical report. [Current exports](exports/current/) show the four refreshed pages. The original PBIX and PNGs at the root of [exports](exports/) remain historical CSV-based artifacts.
 
-## Reconnect a working copy
+## Refresh
 
-1. Run the Prefect refresh and confirm the warehouse is ready. Add a PostgreSQL import connection using the olist_analytics role. Import public.fact_orders, public.fact_sales, public.dim_date, public.dim_customers, public.dim_products, and public.dim_sellers.
-2. Replace dim_date_clean with dim_date. Use dim_date[date] as the date key, one row per date. Derive a year-month display label from it and sort the label chronologically. Replace kpi_monthly_summary visuals with measures over the date dimension and order fact.
-3. Replace customer_rfm_summary with dim_customers. Use customer_unique_id, rfm_segment, and monetary. Frequency counts delivered orders. Use frequency = 1 for one-time customers and frequency > 1 for repeat customers. Keep frequency = 0 customers separate if displayed.
-4. Create one-to-many, single-direction relationships from dim_date[date] and dim_customers[customer_unique_id] to both facts on order_date and customer_unique_id, respectively. Connect dim_products[product_id] and dim_sellers[seller_id] to fact_sales. Remove the legacy date_key and customer_id joins. Keep the facts separate.
-5. Move order KPIs, review score, delivery status and delay visuals to fact_orders. Rebuild any delay buckets from delivery_status and delivery_delay_days. Retain product category revenue and distinct order counts on fact_sales. For review scores by category, filter the order fact by the distinct matching item order IDs using TREATAS. A plain average at item grain overweights multi-item orders.
-6. Rebind all four report pages, refresh the copy, and compare with the reference SQL in app/evaluation.py and the reporting outputs. Check matrix totals, date and customer slicers, unknown delivery timing, and the customer segmentation page before replacing the historical artifact.
+1. Start the project database and run the Prefect flow. Confirm the warehouse is ready before refreshing Power BI.
+2. Open the project and select **Home → Transform data → Edit parameters** if the defaults differ from your setup. Set **WarehouseServer** to the PostgreSQL address and port, and **WarehouseDatabase** to the project database. The defaults are `127.0.0.1:5432` and `ai_analytics_ecommerce`.
+3. Select **Refresh**. Choose **Database** authentication with user `olist_analytics` and your local `ANALYTICS_DB_PASSWORD`. The project definition carries no credentials or imported data cache. An unencrypted connection is appropriate only for a trusted loopback deployment, such as the disposable verification database.
+4. Confirm the imported results before distributing or exporting the report. Power BI reads the marts directly, so check readiness before each refresh.
 
-The migration and visual rebind have not been completed. Existing CSV partition and relationship findings were verified in Desktop. The proposed PostgreSQL-backed Power BI report and its DAX output remain unverified.
+## Model and reconciliation
+
+The project imports the six PostgreSQL marts. Date and stable-customer keys filter both facts through one-to-many, single-direction relationships. Product and seller dimensions filter the item fact. Order and item facts have no direct relationship. Delivery charts use order-grain rows. Category review measures transfer the distinct qualifying order IDs from the item fact to the order fact.
+
+The overview's category slicer switches revenue and order counts to delivered category measures and filters reviews and lateness to matching orders. Product visuals use freight-inclusive item revenue. The category revenue-share donut shows each category's share within the displayed top ten. Segmentation uses the warehouse RFM data. See [dashboard KPIs](dashboard_kpi_definition.md).
+
+Power BI Desktop refreshed a working copy from the full disposable PostgreSQL warehouse with the analytics role. [Reconciliation DAX](powerbi/reconcile.dax) and [reference SQL](powerbi/reconcile.sql) matched 37 values across nine groups. The checks cover all six table counts, executive KPIs, monthly revenues, category revenues and reviews, delivery outcomes, customer segments, and representative category, year, and state slicers. Average order value is compared at the Power BI fixed decimal precision of four places.
+
+| Delivered-order KPI | Verified value |
+| --- | --- |
+| Orders | 96,478 |
+| Revenue including freight | 15,419,773.75 |
+| Average order value | 159.8268 |
+| Late delivery rate with known timing | 6.773090% |
+| Average recorded review score | 4.15590826 |

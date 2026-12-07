@@ -1,0 +1,52 @@
+table dim_date
+
+	dataCategory: Time
+
+	column date
+		dataType: dateTime
+		summarizeBy: none
+		sourceColumn: date
+
+	column year
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: year
+
+	column month
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: month
+
+	column quarter
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: quarter
+
+	column day_of_week
+		dataType: string
+		summarizeBy: none
+		sourceColumn: day_of_week
+
+	column is_weekend
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: is_weekend
+
+	column 'Month Start' = DATE ( YEAR ( dim_date[date] ), MONTH ( dim_date[date] ), 1 )
+		dataType: dateTime
+		formatString: yyyy-MM-dd
+		summarizeBy: none
+
+	column 'Month Label' = FORMAT ( dim_date[Month Start], "yyyy-MM" )
+		dataType: string
+		sortByColumn: 'Month Start'
+		summarizeBy: none
+
+	partition dim_date = m
+		mode: import
+		source =
+				let
+					Database = PostgreSQL.Database(WarehouseServer, WarehouseDatabase),
+					Mart = Database{[Schema="public", Item="dim_date"]}[Data]
+				in
+					Mart

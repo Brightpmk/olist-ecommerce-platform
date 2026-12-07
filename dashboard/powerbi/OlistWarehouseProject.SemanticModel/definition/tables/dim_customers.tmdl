@@ -1,0 +1,80 @@
+table dim_customers
+
+	measure 'Total Customers' = COUNTROWS ( dim_customers )
+		formatString: #,0
+
+	measure 'Avg Revenue per Customer' = CALCULATE ( AVERAGE ( dim_customers[monetary] ), dim_customers[frequency] > 0 )
+		formatString: #,0.00
+
+	column customer_unique_id
+		dataType: string
+		summarizeBy: none
+		sourceColumn: customer_unique_id
+
+	column customer_city
+		dataType: string
+		summarizeBy: none
+		sourceColumn: customer_city
+
+	column customer_state
+		dataType: string
+		summarizeBy: none
+		sourceColumn: customer_state
+
+	column recency
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: recency
+
+	column frequency
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: frequency
+
+	column monetary
+		dataType: decimal
+		summarizeBy: none
+		sourceColumn: monetary
+
+	column r_score
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: r_score
+
+	column f_score
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: f_score
+
+	column m_score
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: m_score
+
+	column rfm_score
+		dataType: string
+		summarizeBy: none
+		sourceColumn: rfm_score
+
+	column rfm_segment
+		dataType: string
+		summarizeBy: none
+		sourceColumn: rfm_segment
+
+	column 'Customer Type' = SWITCH ( TRUE (), dim_customers[frequency] = 0, "Non-active", dim_customers[frequency] = 1, "One-time", "Repeat" )
+		dataType: string
+		summarizeBy: none
+
+	column 'Monetary Bin' = INT ( dim_customers[monetary] / 100 ) * 100
+		dataType: int64
+		summarizeBy: none
+
+	partition dim_customers = m
+		mode: import
+		source =
+				let
+					Database = PostgreSQL.Database(WarehouseServer, WarehouseDatabase),
+					Mart = Database{[Schema="public", Item="dim_customers"]}[Data],
+					Typed = Table.TransformColumnTypes(Mart, {{"monetary", Currency.Type}})
+				in
+					Typed

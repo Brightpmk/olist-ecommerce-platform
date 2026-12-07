@@ -1,0 +1,52 @@
+EVALUATE
+UNION (
+  ROW ("case", "kpi", "label", "orders", "value", [Delivered Orders]),
+  ROW ("case", "kpi", "label", "revenue", "value", [Delivered Revenue]),
+  ROW ("case", "kpi", "label", "aov", "value", [Average Order Value]),
+  ROW ("case", "kpi", "label", "late_rate", "value", [Late Delivery Rate]),
+  ROW ("case", "kpi", "label", "review_score", "value", [Avg Review Score]),
+  ROW ("case", "category_slicer", "label", "revenue", "value",
+    CALCULATE ([Delivered Revenue], dim_products[product_category_name_english] = "health_beauty")),
+  ROW ("case", "category_slicer", "label", "orders", "value",
+    CALCULATE ([Delivered Orders], dim_products[product_category_name_english] = "health_beauty")),
+  ROW ("case", "category_slicer", "label", "late_rate", "value",
+    CALCULATE ([Late Delivery Rate], dim_products[product_category_name_english] = "health_beauty")),
+  ROW ("case", "category_slicer", "label", "review_score", "value",
+    CALCULATE ([Avg Review Score], dim_products[product_category_name_english] = "health_beauty")),
+  ROW ("case", "year_state_slicer", "label", "orders", "value",
+    CALCULATE ([Delivered Orders], dim_date[year] = 2018, dim_customers[customer_state] = "SP")),
+  ROW ("case", "year_state_slicer", "label", "revenue", "value",
+    CALCULATE ([Delivered Revenue], dim_date[year] = 2018, dim_customers[customer_state] = "SP")),
+  ROW ("case", "rows", "label", "orders", "value", COUNTROWS (fact_orders)),
+  ROW ("case", "rows", "label", "items", "value", COUNTROWS (fact_sales)),
+  ROW ("case", "rows", "label", "customers", "value", COUNTROWS (dim_customers)),
+  ROW ("case", "rows", "label", "products", "value", COUNTROWS (dim_products)),
+  ROW ("case", "rows", "label", "sellers", "value", COUNTROWS (dim_sellers)),
+  ROW ("case", "rows", "label", "dates", "value", COUNTROWS (dim_date)),
+  SELECTCOLUMNS (
+    FILTER (
+      SUMMARIZECOLUMNS (dim_date[Month Start], "Amount", [Delivered Revenue]),
+      dim_date[Month Start] >= DATE (2018, 4, 1) && dim_date[Month Start] < DATE (2018, 7, 1)
+    ),
+    "case", "monthly_revenue", "label", FORMAT (dim_date[Month Start], "yyyy-MM"), "value", [Amount]
+  ),
+  SELECTCOLUMNS (
+    FILTER (SUMMARIZECOLUMNS (dim_products[product_category_name_english], "Amount", [Category Revenue]),
+      dim_products[product_category_name_english] IN {"bed_bath_table", "health_beauty", "furniture_decor"}),
+    "case", "category_revenue", "label", dim_products[product_category_name_english], "value", [Amount]
+  ),
+  SELECTCOLUMNS (
+    FILTER (SUMMARIZECOLUMNS (dim_products[product_category_name_english], "Amount", [Category Avg Review]),
+      dim_products[product_category_name_english] IN {"bed_bath_table", "health_beauty", "furniture_decor"}),
+    "case", "category_review", "label", dim_products[product_category_name_english], "value", [Amount]
+  ),
+  SELECTCOLUMNS (
+    SUMMARIZECOLUMNS (fact_orders[delivery_status], "Amount", [Orders Count]),
+    "case", "delivery", "label", fact_orders[delivery_status], "value", [Amount]
+  ),
+  SELECTCOLUMNS (
+    SUMMARIZECOLUMNS (dim_customers[rfm_segment], "Amount", [Total Customers]),
+    "case", "segment", "label", dim_customers[rfm_segment], "value", [Amount]
+  )
+)
+ORDER BY [case], [label]

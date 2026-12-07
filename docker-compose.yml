@@ -31,6 +31,7 @@ services:
       DB_PORT: 5432
       DB_NAME: ${DB_NAME:-ai_analytics_ecommerce}
       WAREHOUSE_DB_PASSWORD: ${WAREHOUSE_DB_PASSWORD:?Set WAREHOUSE_DB_PASSWORD in .env}
+      PREFECT_SERVER_ANALYTICS_ENABLED: "false"
     command: python main_etl.py
 
   assistant:

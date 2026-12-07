@@ -1,0 +1,25 @@
+table dim_sellers
+
+	column seller_id
+		dataType: string
+		summarizeBy: none
+		sourceColumn: seller_id
+
+	column seller_city
+		dataType: string
+		summarizeBy: none
+		sourceColumn: seller_city
+
+	column seller_state
+		dataType: string
+		summarizeBy: none
+		sourceColumn: seller_state
+
+	partition dim_sellers = m
+		mode: import
+		source =
+				let
+					Database = PostgreSQL.Database(WarehouseServer, WarehouseDatabase),
+					Mart = Database{[Schema="public", Item="dim_sellers"]}[Data]
+				in
+					Mart

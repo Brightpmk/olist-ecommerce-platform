@@ -1,0 +1,23 @@
+relationship 4274cba1-fca1-59ec-a3e6-56aab2a1aa34
+	fromColumn: fact_orders.order_date
+	toColumn: dim_date.date
+
+relationship 9c04295d-9f95-5b19-9101-7e3037d023e5
+	fromColumn: fact_sales.order_date
+	toColumn: dim_date.date
+
+relationship 4671f5b5-1eb5-5fa3-8d24-c9ebcb11ee67
+	fromColumn: fact_orders.customer_unique_id
+	toColumn: dim_customers.customer_unique_id
+
+relationship 10f7c53f-3676-579d-9a78-5be2d1e44a7d
+	fromColumn: fact_sales.customer_unique_id
+	toColumn: dim_customers.customer_unique_id
+
+relationship 140702ef-747d-574a-98dc-8ec08fd56385
+	fromColumn: fact_sales.product_id
+	toColumn: dim_products.product_id
+
+relationship db5579c6-470f-536a-95e4-33a45d4e6909
+	fromColumn: fact_sales.seller_id
+	toColumn: dim_sellers.seller_id

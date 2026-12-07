@@ -5,7 +5,7 @@ from sqlalchemy.engine import URL
 from db.init_db import init_db
 
 
-# Parent relations precede child relations for inserts. Deletes reverse the order.
+# Parent relations precede child relations for inserts.
 SOURCE_TABLES = {
     "customers": "customers",
     "products": "products",
@@ -24,10 +24,8 @@ def load_to_postgres(database_url: str | URL, cleaned: dict[str, pd.DataFrame]) 
         with engine.begin() as connection:
             init_db(connection)
             relations = ", ".join(f"public.{table}" for table in SOURCE_TABLES.values())
-            connection.execute(text(f"LOCK TABLE {relations} IN SHARE ROW EXCLUSIVE MODE"))
-
-            for table in reversed(SOURCE_TABLES.values()):
-                connection.execute(text(f"DELETE FROM public.{table}"))
+            # Truncate the FK graph together. PostgreSQL rolls it back if any insert fails.
+            connection.execute(text(f"TRUNCATE TABLE {relations}"))
 
             for key, table in SOURCE_TABLES.items():
                 cleaned[key].to_sql(

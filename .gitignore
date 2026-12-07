@@ -1,5 +1,7 @@
 # Environment
 .env
+.env.*
+!.env.example
 .venv/
 venv/
 
@@ -20,13 +22,14 @@ build/
 logs/
 
 # Data
-data/raw/*.csv
-data/processed/
-data/marts/
-data/chroma_cache/
+data/
 
 # Outputs
 outputs/
+
+# Power BI Desktop local model cache and settings
+.pbi/
+*.abf
 
 # Pytest
 .pytest_cache/

@@ -16,5 +16,5 @@ dbt/target
 dbt/logs
 dbt/dbt_packages
 dbt/.user.yml
-dashboard/exports
+dashboard
 REPOSITORY_AUDIT.md

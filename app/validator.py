@@ -1,4 +1,5 @@
 from pglast import ast, parse_sql
+from pglast.enums import A_Expr_Kind
 from pglast.parser import ParseError
 from pglast.stream import RawStream
 
@@ -94,7 +95,8 @@ def _validate_node(node, ctes: frozenset[str], marts: set[str]) -> None:
             raise InvalidQuery("Query uses an unsupported data type.")
 
     elif isinstance(node, ast.A_Expr):
-        if node.name and (len(node.name) != 1 or node.name[0].sval not in OPERATORS):
+        between = node.kind in (A_Expr_Kind.AEXPR_BETWEEN, A_Expr_Kind.AEXPR_NOT_BETWEEN)
+        if not between and node.name and (len(node.name) != 1 or node.name[0].sval not in OPERATORS):
             raise InvalidQuery("Query uses an unsupported operator.")
 
     elif type(node).__name__ not in EXPRESSIONS:

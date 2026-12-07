@@ -1,0 +1,25 @@
+table dim_products
+
+	column product_id
+		dataType: string
+		summarizeBy: none
+		sourceColumn: product_id
+
+	column product_category_name
+		dataType: string
+		summarizeBy: none
+		sourceColumn: product_category_name
+
+	column product_category_name_english
+		dataType: string
+		summarizeBy: none
+		sourceColumn: product_category_name_english
+
+	partition dim_products = m
+		mode: import
+		source =
+				let
+					Database = PostgreSQL.Database(WarehouseServer, WarehouseDatabase),
+					Mart = Database{[Schema="public", Item="dim_products"]}[Data]
+				in
+					Mart

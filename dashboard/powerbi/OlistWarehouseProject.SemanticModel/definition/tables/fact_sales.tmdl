@@ -1,0 +1,81 @@
+table fact_sales
+
+	measure 'Category Revenue' = CALCULATE ( SUM ( fact_sales[revenue] ), fact_sales[is_delivered] = 1 )
+		formatString: #,0.00
+
+	measure 'Category Orders' = CALCULATE ( DISTINCTCOUNT ( fact_sales[order_id] ), fact_sales[is_delivered] = 1 )
+		formatString: #,0
+
+	measure 'Category Avg Review' =
+			VAR MatchingOrders =
+			    CALCULATETABLE ( VALUES ( fact_sales[order_id] ), fact_sales[is_delivered] = 1 )
+			RETURN
+			    CALCULATE ( AVERAGE ( fact_orders[review_score] ), TREATAS ( MatchingOrders, fact_orders[order_id] ) )
+		formatString: 0.00
+
+	measure 'Category Late Delivery Rate' =
+			VAR MatchingOrders =
+			    CALCULATETABLE ( VALUES ( fact_sales[order_id] ), fact_sales[is_delivered] = 1 )
+			RETURN
+			    CALCULATE ( AVERAGE ( fact_orders[is_late_delivery] ), TREATAS ( MatchingOrders, fact_orders[order_id] ) )
+		formatString: 0.00%
+
+	column order_id
+		dataType: string
+		summarizeBy: none
+		sourceColumn: order_id
+
+	column order_item_id
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: order_item_id
+
+	column product_id
+		dataType: string
+		summarizeBy: none
+		sourceColumn: product_id
+
+	column seller_id
+		dataType: string
+		summarizeBy: none
+		sourceColumn: seller_id
+
+	column customer_unique_id
+		dataType: string
+		summarizeBy: none
+		sourceColumn: customer_unique_id
+
+	column order_date
+		dataType: dateTime
+		summarizeBy: none
+		sourceColumn: order_date
+
+	column is_delivered
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: is_delivered
+
+	column price
+		dataType: decimal
+		summarizeBy: none
+		sourceColumn: price
+
+	column freight_value
+		dataType: decimal
+		summarizeBy: none
+		sourceColumn: freight_value
+
+	column revenue
+		dataType: decimal
+		summarizeBy: none
+		sourceColumn: revenue
+
+	partition fact_sales = m
+		mode: import
+		source =
+				let
+					Database = PostgreSQL.Database(WarehouseServer, WarehouseDatabase),
+					Mart = Database{[Schema="public", Item="fact_sales"]}[Data],
+					Typed = Table.TransformColumnTypes(Mart, {{"price", Currency.Type}, {"freight_value", Currency.Type}, {"revenue", Currency.Type}})
+				in
+					Typed

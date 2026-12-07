@@ -12,7 +12,9 @@ from app import db
 from app.config import Config
 from app.evaluation import EXAMPLES
 from app.schema import SCHEMA_TABLES
-from etl.extract import SOURCE_COLUMNS
+from etl.extract import SOURCE_COLUMNS, extract_all
+from etl.load import load_to_postgres
+from etl.transform import transform
 import main_etl
 
 
@@ -164,6 +166,37 @@ def test_failed_refresh_blocks_consumers_and_success_restores_grants(warehouse):
             db.run_select_query("SELECT order_id FROM fact_orders")
     finally:
         bad_test.unlink()
+
+    main_etl.olist_etl_flow()
+    frame, _ = db.run_select_query("SELECT order_id FROM fact_orders")
+    assert len(frame) == 3
+
+
+def test_source_rollback_and_interrupted_refresh_boundary(warehouse):
+    writer, analytics, project = warehouse
+    config = yaml.safe_load((project / "config/config.yaml").read_text(encoding="utf-8"))
+    snapshot = transform(extract_all(project / "raw", config["tables"]))
+    snapshot["customers"]["customer_city"] = "replacement"
+    bad_reviews = snapshot["order_reviews"].assign(order_id="missing")
+
+    # Force a database failure after the previous source rows have been cleared.
+    with pytest.raises(pd.errors.DatabaseError) as load_error:
+        load_to_postgres(Config.warehouse_url(), {**snapshot, "order_reviews": bad_reviews})
+    assert load_error.value.__cause__.orig.pgcode == "23503"
+    with writer.connect() as connection:
+        assert connection.scalar(text("SELECT customer_city FROM public.customers")) is None
+        assert connection.scalar(text("SELECT order_id FROM public.order_reviews")) == "o1"
+    with analytics.connect() as connection:
+        assert db.warehouse_status(connection) == "ready"
+
+    # Stop at the source-commit boundary to represent an interruption before dbt.
+    load_to_postgres(Config.warehouse_url(), snapshot)
+    with writer.connect() as connection:
+        assert connection.scalar(text("SELECT customer_city FROM public.customers")) == "replacement"
+    with analytics.connect() as connection:
+        assert db.warehouse_status(connection) == "building"
+    with pytest.raises(db.WarehouseNotReady):
+        db.run_select_query("SELECT order_id FROM fact_orders")
 
     main_etl.olist_etl_flow()
     frame, _ = db.run_select_query("SELECT order_id FROM fact_orders")
