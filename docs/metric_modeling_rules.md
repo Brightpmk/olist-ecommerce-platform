@@ -1,74 +1,17 @@
-# Metric Modeling Rules
+# Metric modeling rules
 
-## Core Rule
+Use the dbt marts for analytical calculations. Filter to delivered orders for the primary revenue KPIs. Keep all statuses in the facts so operational analyses can deliberately use other populations.
 
-Always confirm the analytical grain before calculating a metric.
+| Metric | Grain and policy |
+|---|---|
+| Order count and AOV | Use fact_orders, one row per order. For delivered AOV, average order_revenue among delivered orders. |
+| Item and category revenue | Use fact_sales, one row per order item. Revenue is item price plus freight. Filter is_delivered = 1 for the primary revenue view. |
+| Order revenue | Sum item revenue by order. Orders without items contribute zero. An order with multiple items is still one observation for order-level KPIs. |
+| Freight | Sum fact_sales.freight_value. Freight is already included in revenue. |
+| Payments | Sum actual payment records by order. Missing payment records yield a null total. An observed zero remains zero. Payment totals are separate from item revenue and are not assumed to match it. |
+| Reviews | Use the latest scored review per order, ordered by answer timestamp, creation timestamp, then review ID. Missing scores remain null. |
+| Delivery | Compare calendar dates for delivered orders. Positive delay means late. Same-day delivery counts as on time. Missing comparison dates yield unknown and null lateness. Non-delivered orders have null delay and lateness. Among delivered orders, average is_late_delivery to measure the late rate for known outcomes. |
+| Customer location | Take the location associated with the latest purchase for each stable customer ID. Order ID and source customer ID break ties. For customers without purchases, use the first source customer ID in key order. |
+| RFM | Score delivered purchases only. Recency uses the latest purchase date across the snapshot as the reference. Frequency counts delivered orders and monetary sums their revenue. |
 
----
-
-## 1. Order-Level Metrics
-
-Use `fact_orders` or an order-level aggregation for:
-
-- total orders
-- total delivered revenue
-- average order value
-- average review score
-- late delivery rate
-- customer repeat rate
-- RFM analysis
-
-Reason:
-These are business metrics that should treat each order as one observation.
-
----
-
-## 2. Item-Level Metrics
-
-Use `fact_sales` or item-level rows for:
-
-- category revenue
-- seller-product analysis
-- item-level revenue mix
-- product category ranking
-
-Reason:
-These analyses naturally depend on order-item granularity.
-
----
-
-## 3. Revenue Rule
-
-For main business KPIs, use:
-- delivered orders only
-
-For operational analysis, a separate all-status revenue view may be created if needed.
-
----
-
-## 4. Review Rule
-
-Review score must be evaluated at the order level.
-
-Do not average review score directly from item-level rows, because multi-item orders would be overweighted.
-
----
-
-## 5. Delivery Rule
-
-Late delivery is evaluated as an order-level outcome.
-
-Do not calculate late delivery rate from raw item rows unless the analysis explicitly intends item-row weighting.
-
----
-
-## 6. Payment Rule
-
-`order_total_payment_value` is repeated across item rows.
-
-Safe usage:
-- order-level analysis
-- reconciliation checks
-
-Unsafe usage:
-- direct summation in item-level fact tables
+See dbt/models/marts/fact_orders.sql, fact_sales.sql, dim_customers.sql, and dbt/tests/ for SQL and reconciliation.

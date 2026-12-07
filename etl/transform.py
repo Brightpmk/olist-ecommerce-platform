@@ -1,111 +1,83 @@
-from __future__ import annotations
+from decimal import Decimal
 
 import pandas as pd
-from typing import Callable
+
+from etl.validate import DataValidationError
 
 
-def _to_iso_datetime(series: pd.Series) -> pd.Series:
-    dt = pd.to_datetime(series, errors="coerce")
-    return dt.dt.strftime("%Y-%m-%d %H:%M:%S")
+DATE_COLUMNS = {
+    "orders": (
+        "order_purchase_timestamp", "order_approved_at", "order_delivered_carrier_date",
+        "order_delivered_customer_date", "order_estimated_delivery_date",
+    ),
+    "order_items": ("shipping_limit_date",),
+    "order_reviews": ("review_creation_date", "review_answer_timestamp"),
+}
+
+INTEGER_COLUMNS = {
+    "customers": ("customer_zip_code_prefix",),
+    "sellers": ("seller_zip_code_prefix",),
+    "order_items": ("order_item_id",),
+    "order_payments": ("payment_sequential", "payment_installments"),
+    "order_reviews": ("review_score",),
+}
+
+AMOUNT_COLUMNS = {
+    "order_items": ("price", "freight_value"),
+    "order_payments": ("payment_value",),
+}
+
+PRODUCT_NUMBER_COLUMNS = (
+    "product_name_lenght", "product_description_lenght", "product_photos_qty",
+    "product_weight_g", "product_length_cm", "product_height_cm", "product_width_cm",
+)
 
 
-def _deduplicate(df: pd.DataFrame, subset: list[str]) -> pd.DataFrame:
-    return df.drop_duplicates(subset=subset).copy()
+def _check_conversion(table: str, column: str, invalid: pd.Series, expected: str) -> None:
+    count = int(invalid.sum())
+    if count:
+        raise DataValidationError(f"{table}.{column}: {count} invalid values. Expected {expected}.")
 
 
-def _convert_numeric(df: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
-    for col in columns:
-        if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors="coerce")
-    return df
+def transform(raw: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
+    cleaned = {}
+    for table, source in raw.items():
+        frame = source.copy()
+        for column in frame.columns:
+            if column not in ("review_comment_title", "review_comment_message"):
+                values = frame[column].astype("string").str.strip()
+                frame[column] = values.mask(values.eq(""))
 
+        for column in DATE_COLUMNS.get(table, ()):
+            raw_values = frame[column]
+            parsed = pd.to_datetime(raw_values, format="%Y-%m-%d %H:%M:%S", errors="coerce")
+            _check_conversion(table, column, raw_values.notna() & parsed.isna(), "a timestamp")
+            frame[column] = parsed
 
-def _convert_datetime(df: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
-    for col in columns:
-        if col in df.columns:
-            df[col] = _to_iso_datetime(df[col])
-    return df
+        for column in INTEGER_COLUMNS.get(table, ()):
+            raw_values = frame[column]
+            parsed = pd.to_numeric(raw_values, errors="coerce")
+            valid = raw_values.str.fullmatch(r"[+-]?[0-9]+", na=False) & parsed.between(
+                -(2**31), 2**31 - 1
+            )
+            _check_conversion(table, column, raw_values.notna() & ~valid, "a 32-bit integer")
+            frame[column] = parsed.astype("Int64")
 
+        for column in AMOUNT_COLUMNS.get(table, ()):
+            raw_values = frame[column]
+            valid = raw_values.str.fullmatch(r"[+-]?[0-9]{1,10}(\.[0-9]{1,2})?", na=False)
+            _check_conversion(table, column, raw_values.notna() & ~valid, "a NUMERIC(12,2) amount")
+            frame[column] = raw_values.map(Decimal, na_action="ignore")
 
-def build_fact_order_item_sales(cleaned: dict[str, pd.DataFrame]) -> pd.DataFrame:
-    oi = cleaned["order_items"][
-        ["order_id", "order_item_id", "product_id", "seller_id", "price", "freight_value"]
-    ]
+        if table == "products":
+            for column in PRODUCT_NUMBER_COLUMNS:
+                raw_values = frame[column]
+                parsed = pd.to_numeric(raw_values, errors="coerce")
+                invalid = parsed.isna() | parsed.isin([float("inf"), float("-inf")])
+                _check_conversion(table, column, raw_values.notna() & invalid, "a finite number")
+                frame[column] = parsed.astype("Float64")
 
-    o = cleaned["orders"][["order_id", "order_purchase_timestamp"]]
-    p = cleaned["products"][["product_id", "product_category_name"]]
-    ct = cleaned["category_translation"][["product_category_name", "product_category_name_english"]]
+        # Equal rows are safe to collapse. The validator rejects differing rows with the same key.
+        cleaned[table] = frame.drop_duplicates(ignore_index=True)
 
-    fact = (
-        oi.merge(o, on="order_id", how="left")
-        .merge(p, on="product_id", how="left")
-        .merge(ct, on="product_category_name", how="left")
-    )
-
-    fact["revenue"] = fact["price"] + fact["freight_value"]
-
-    return fact[
-        [
-            "order_id",
-            "order_item_id",
-            "seller_id",
-            "product_id",
-            "product_category_name_english",
-            "order_purchase_timestamp",
-            "price",
-            "freight_value",
-            "revenue",
-        ]
-    ]
-
-
-def transform(dfs: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
-    out: dict[str, pd.DataFrame] = {}
-
-    customers = _deduplicate(dfs["customers"], ["customer_id"])
-    out["customers"] = customers
-
-    orders = _deduplicate(dfs["orders"], ["order_id"])
-    orders = _convert_datetime(
-        orders,
-        [
-            "order_purchase_timestamp",
-            "order_approved_at",
-            "order_delivered_carrier_date",
-            "order_delivered_customer_date",
-            "order_estimated_delivery_date",
-        ],
-    )
-    out["orders"] = orders
-
-    products = _deduplicate(dfs["products"], ["product_id"])
-    out["products"] = products
-
-    sellers = _deduplicate(dfs["sellers"], ["seller_id"])
-    out["sellers"] = sellers
-
-    order_items = _deduplicate(dfs["order_items"], ["order_id", "order_item_id"])
-    order_items = _convert_numeric(order_items, ["price", "freight_value"])
-    order_items = _convert_datetime(order_items, ["shipping_limit_date"])
-    out["order_items"] = order_items
-
-    order_payments = _deduplicate(dfs["order_payments"], ["order_id", "payment_sequential"])
-    order_payments = _convert_numeric(order_payments, ["payment_value"])
-    out["order_payments"] = order_payments
-
-    order_reviews = _deduplicate(dfs["order_reviews"], ["review_id", "order_id"])
-    order_reviews = _convert_datetime(
-        order_reviews,
-        ["review_creation_date", "review_answer_timestamp"],
-    )
-    out["order_reviews"] = order_reviews
-
-    category_translation = _deduplicate(
-        dfs["category_translation"],
-        ["product_category_name"],
-    )
-    out["category_translation"] = category_translation
-
-    out["fact_order_item_sales"] = build_fact_order_item_sales(out)
-
-    return out
+    return cleaned

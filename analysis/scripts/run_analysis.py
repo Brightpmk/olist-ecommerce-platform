@@ -26,7 +26,7 @@ def load_order_level_data(engine) -> pd.DataFrame:
         SELECT 
             order_id,
             to_char(order_date, 'YYYY-MM') as order_month,
-            trim(to_char(order_date, 'Day')) as order_weekday,
+            d.is_weekend,
             customer_unique_id,
             order_status,
             is_delivered,
@@ -35,7 +35,8 @@ def load_order_level_data(engine) -> pd.DataFrame:
             is_late_delivery,
             delivery_status,
             delivery_delay_days
-        FROM fact_orders
+        FROM fact_orders AS o
+        JOIN dim_date AS d ON d.date = o.order_date
     """
     return pd.read_sql(query, engine)
 
@@ -43,12 +44,11 @@ def load_order_level_data(engine) -> pd.DataFrame:
 def load_sales_data(engine) -> pd.DataFrame:
     query = """
         SELECT 
-            fo.is_delivered,
+            fs.is_delivered,
             coalesce(dp.product_category_name_english, 'unknown') as product_category_name_english,
             fs.revenue,
             fs.order_id
         FROM fact_sales fs
-        JOIN fact_orders fo ON fs.order_id = fo.order_id
         LEFT JOIN dim_products dp ON fs.product_id = dp.product_id
     """
     return pd.read_sql(query, engine)
@@ -131,9 +131,7 @@ def save_delivery_review_analysis(order_level: pd.DataFrame) -> None:
 
 def save_weekday_weekend(order_level: pd.DataFrame) -> None:
     delivered = order_level[order_level["is_delivered"] == 1].copy()
-    delivered["day_type"] = delivered["order_weekday"].apply(
-        lambda x: "Weekend" if x in ["Saturday", "Sunday"] else "Weekday"
-    )
+    delivered["day_type"] = delivered["is_weekend"].map({0: "Weekday", 1: "Weekend"})
     summary = (
         delivered.groupby("day_type", as_index=False)
         .agg(

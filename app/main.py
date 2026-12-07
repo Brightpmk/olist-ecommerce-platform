@@ -15,12 +15,12 @@ setup_logging()
 EXAMPLE_QUESTIONS = [
     "What is the monthly revenue trend?",
     "Which product categories generate the highest revenue?",
-    "What are the most common payment types?",
+    "How does average payment value vary by month?",
     "Which states have the most customers?",
     "What is the average freight cost per order by month?",
     "What is the average review score by delivery status?",
     "Which sellers generate the most revenue?",
-    "What is the total revenue from fact_order_item_sales?",
+    "What is the total delivered sales revenue, including freight?",
 ]
 
 

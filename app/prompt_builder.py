@@ -21,14 +21,14 @@ Relationships:
 {relationships}
 
 Business guidance:
-- Revenue should usually be calculated from fact_sales.price or fact_orders.order_revenue. Use fact_sales for detailed product-level analysis, and fact_orders for order-level aggregations.
+- Default revenue KPIs filter is_delivered = 1 and include freight. Use fact_orders.order_revenue for order-level KPIs, and fact_sales.revenue for item, category, and seller metrics. fact_sales.price excludes freight.
 - Freight cost should come from fact_sales.freight_value.
 - Monthly trends should use fact_orders.order_date, or join with dim_date (which contains calendar dimensions like year, month, quarter, day_of_week).
 - Category names should use dim_products.product_category_name_english when available.
 - For customer location distribution, use dim_customers.customer_state or dim_customers.customer_city.
 - For RFM customer segmentation queries (e.g. Champions, Loyal, At Risk), query dim_customers' rfm_segment, recency, frequency, monetary, or rfm_score fields.
-- For customer review scores or delivery performance (late delivery, delivery status, delay in days), query fact_orders (review_score, is_late_delivery, delivery_status, delivery_delay_days).
-- For payment analysis (like installments, payment value, payment type counts), use fact_orders (order_total_payment_value, payment_installments_max, payment_type_nunique).
+- For reviews and delivery, use fact_orders. For the late rate, filter to delivered orders and average is_late_delivery, which is null when delivery timing is unknown.
+- For payment analysis, use fact_orders. order_total_payment_value is null when payment data is missing. payment_type_nunique is a count of types per order.
 - For seller analysis, use dim_sellers joined via fact_sales.seller_id.
 
 SQL generation rules:

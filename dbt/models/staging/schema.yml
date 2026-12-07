@@ -2,7 +2,6 @@ version: 2
 
 sources:
   - name: public
-    database: ai_analytics_ecommerce
     schema: public
     tables:
       - name: customers

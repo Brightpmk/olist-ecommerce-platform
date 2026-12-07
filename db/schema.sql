@@ -1,180 +1,74 @@
--- Unified PostgreSQL Schema (Ingestion + BI Marts)
-
--- clean drop order (children first)
-DROP TABLE IF EXISTS fact_sales CASCADE;
-DROP TABLE IF EXISTS fact_orders CASCADE;
-DROP TABLE IF EXISTS dim_customers CASCADE;
-DROP TABLE IF EXISTS dim_sellers CASCADE;
-DROP TABLE IF EXISTS dim_products CASCADE;
-DROP TABLE IF EXISTS dim_date CASCADE;
-
-DROP TABLE IF EXISTS fact_order_item_sales CASCADE;
-DROP TABLE IF EXISTS order_items CASCADE;
-DROP TABLE IF EXISTS order_payments CASCADE;
-DROP TABLE IF EXISTS order_reviews CASCADE;
-DROP TABLE IF EXISTS orders CASCADE;
-DROP TABLE IF EXISTS customers CASCADE;
-DROP TABLE IF EXISTS products CASCADE;
-DROP TABLE IF EXISTS sellers CASCADE;
-DROP TABLE IF EXISTS product_category_translation CASCADE;
-
--- dimension tables (raw)
-
-CREATE TABLE customers (
+-- Source tables only. dbt owns the analytical relations.
+CREATE TABLE IF NOT EXISTS public.customers (
     customer_id TEXT PRIMARY KEY,
-    customer_unique_id TEXT,
-    customer_zip_code_prefix INT,
+    customer_unique_id TEXT NOT NULL,
+    customer_zip_code_prefix INTEGER,
     customer_city TEXT,
     customer_state TEXT
 );
 
-CREATE TABLE products (
+CREATE TABLE IF NOT EXISTS public.products (
     product_id TEXT PRIMARY KEY,
     product_category_name TEXT,
-    product_name_lenght FLOAT,
-    product_description_lenght FLOAT,
-    product_photos_qty FLOAT,
-    product_weight_g FLOAT,
-    product_length_cm FLOAT,
-    product_height_cm FLOAT,
-    product_width_cm FLOAT
+    product_name_lenght DOUBLE PRECISION,
+    product_description_lenght DOUBLE PRECISION,
+    product_photos_qty DOUBLE PRECISION,
+    product_weight_g DOUBLE PRECISION,
+    product_length_cm DOUBLE PRECISION,
+    product_height_cm DOUBLE PRECISION,
+    product_width_cm DOUBLE PRECISION
 );
 
-CREATE TABLE sellers (
+CREATE TABLE IF NOT EXISTS public.sellers (
     seller_id TEXT PRIMARY KEY,
-    seller_zip_code_prefix INT,
+    seller_zip_code_prefix INTEGER,
     seller_city TEXT,
     seller_state TEXT
 );
 
-CREATE TABLE product_category_translation (
+CREATE TABLE IF NOT EXISTS public.product_category_translation (
     product_category_name TEXT PRIMARY KEY,
-    product_category_name_english TEXT
+    product_category_name_english TEXT NOT NULL
 );
 
--- transactional tables (raw)
-
-CREATE TABLE orders (
+CREATE TABLE IF NOT EXISTS public.orders (
     order_id TEXT PRIMARY KEY,
-    customer_id TEXT REFERENCES customers(customer_id),
-    order_status TEXT,
-    order_purchase_timestamp TIMESTAMP,
+    customer_id TEXT NOT NULL REFERENCES public.customers(customer_id),
+    order_status TEXT NOT NULL,
+    order_purchase_timestamp TIMESTAMP NOT NULL,
     order_approved_at TIMESTAMP,
     order_delivered_carrier_date TIMESTAMP,
     order_delivered_customer_date TIMESTAMP,
     order_estimated_delivery_date TIMESTAMP
 );
 
-CREATE TABLE order_items (
-    order_id TEXT REFERENCES orders(order_id),
-    order_item_id INT,
-    product_id TEXT REFERENCES products(product_id),
-    seller_id TEXT REFERENCES sellers(seller_id),
+CREATE TABLE IF NOT EXISTS public.order_items (
+    order_id TEXT REFERENCES public.orders(order_id),
+    order_item_id INTEGER CHECK (order_item_id > 0),
+    product_id TEXT NOT NULL REFERENCES public.products(product_id),
+    seller_id TEXT NOT NULL REFERENCES public.sellers(seller_id),
     shipping_limit_date TIMESTAMP,
-    price NUMERIC(12,2),
-    freight_value NUMERIC(12,2),
+    price NUMERIC(12,2) NOT NULL CHECK (price >= 0),
+    freight_value NUMERIC(12,2) NOT NULL CHECK (freight_value >= 0),
     PRIMARY KEY (order_id, order_item_id)
 );
 
-CREATE TABLE order_payments (
-    order_id TEXT REFERENCES orders(order_id),
-    payment_sequential INT,
-    payment_type TEXT,
-    payment_installments INT,
-    payment_value NUMERIC(12,2),
+CREATE TABLE IF NOT EXISTS public.order_payments (
+    order_id TEXT REFERENCES public.orders(order_id),
+    payment_sequential INTEGER CHECK (payment_sequential > 0),
+    payment_type TEXT NOT NULL,
+    payment_installments INTEGER CHECK (payment_installments >= 0),
+    payment_value NUMERIC(12,2) NOT NULL CHECK (payment_value >= 0),
     PRIMARY KEY (order_id, payment_sequential)
 );
 
-CREATE TABLE order_reviews (
+CREATE TABLE IF NOT EXISTS public.order_reviews (
     review_id TEXT,
-    order_id TEXT REFERENCES orders(order_id),
-    review_score INT,
+    order_id TEXT REFERENCES public.orders(order_id),
+    review_score INTEGER CHECK (review_score BETWEEN 1 AND 5),
     review_comment_title TEXT,
     review_comment_message TEXT,
     review_creation_date TIMESTAMP,
     review_answer_timestamp TIMESTAMP,
     PRIMARY KEY (review_id, order_id)
-);
-
--- pre-joined analytical fact table
-
-CREATE TABLE fact_order_item_sales (
-    order_id TEXT,
-    order_item_id INT,
-    seller_id TEXT,
-    product_id TEXT,
-    product_category_name_english TEXT,
-    order_purchase_timestamp TIMESTAMP,
-    price NUMERIC(12,2),
-    freight_value NUMERIC(12,2),
-    revenue NUMERIC(12,2)
-);
-
--- BI mart star schema tables
-
-CREATE TABLE dim_date (
-    date DATE PRIMARY KEY,
-    year INT NOT NULL,
-    month INT NOT NULL,
-    quarter INT NOT NULL,
-    day_of_week TEXT NOT NULL,
-    is_weekend INT NOT NULL
-);
-
-CREATE TABLE dim_products (
-    product_id TEXT PRIMARY KEY,
-    product_category_name TEXT,
-    product_category_name_english TEXT
-);
-
-CREATE TABLE dim_sellers (
-    seller_id TEXT PRIMARY KEY,
-    seller_city TEXT,
-    seller_state TEXT
-);
-
-CREATE TABLE dim_customers (
-    customer_unique_id TEXT PRIMARY KEY,
-    customer_city TEXT,
-    customer_state TEXT,
-    recency FLOAT NOT NULL,
-    frequency INT NOT NULL,
-    monetary NUMERIC(12,2) NOT NULL,
-    r_score INT NOT NULL,
-    f_score INT NOT NULL,
-    m_score INT NOT NULL,
-    rfm_score TEXT NOT NULL,
-    rfm_segment TEXT NOT NULL
-);
-
-CREATE TABLE fact_orders (
-    order_id TEXT PRIMARY KEY,
-    customer_id TEXT,
-    customer_unique_id TEXT,
-    order_status TEXT,
-    is_delivered INT,
-    is_canceled INT,
-    order_purchase_timestamp TIMESTAMP,
-    order_date DATE,
-    order_revenue NUMERIC(12,2),
-    review_score FLOAT,
-    is_late_delivery INT,
-    delivery_status TEXT,
-    delivery_delay_days FLOAT,
-    order_total_payment_value NUMERIC(12,2),
-    payment_installments_max INT,
-    payment_type_nunique INT
-);
-
-CREATE TABLE fact_sales (
-    order_id TEXT,
-    order_item_id INT,
-    product_id TEXT,
-    seller_id TEXT,
-    customer_unique_id TEXT,
-    order_date DATE,
-    price NUMERIC(12,2),
-    freight_value NUMERIC(12,2),
-    revenue NUMERIC(12,2),
-    PRIMARY KEY (order_id, order_item_id)
 );

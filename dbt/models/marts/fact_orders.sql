@@ -1,71 +1,76 @@
-{{
-  config(
-    materialized='incremental',
-    unique_key='order_id',
-    incremental_strategy='delete+insert'
-  )
-}}
-
-with base_orders as (
-    select *
-    from {{ ref('stg_orders') }}
-    {{ incremental_filter('order_purchase_timestamp', 'order_purchase_timestamp') }}
-),
-order_items_agg as (
+with item_totals as (
     select
         order_id,
         sum(revenue) as order_revenue
     from {{ ref('stg_order_items') }}
-    group by 1
+    group by order_id
 ),
-payments_agg as (
+
+payment_totals as (
     select
         order_id,
+        sum(payment_value) as order_total_payment_value,
         max(payment_installments) as payment_installments_max,
-        count(distinct payment_type) as payment_type_nunique,
-        sum(payment_value) as order_total_payment_value
+        count(distinct payment_type) as payment_type_nunique
     from {{ ref('stg_order_payments') }}
-    group by 1
+    group by order_id
 ),
-reviews_agg as (
+
+ranked_reviews as (
     select
         order_id,
-        max(review_score) as review_score
+        review_score,
+        row_number() over (
+            partition by order_id
+            order by review_answer_timestamp desc nulls last,
+                     review_creation_date desc nulls last,
+                     review_id
+        ) as review_rank
     from {{ ref('stg_order_reviews') }}
-    group by 1
+    where review_score is not null
 ),
-order_items_delay as (
+
+orders as (
     select
-        order_id,
-        case when order_status = 'delivered' and order_delivered_customer_date > order_estimated_delivery_date then 1 else 0 end as is_late_delivery,
-        case
-            when order_status != 'delivered' then 'not_delivered'
-            when order_delivered_customer_date > order_estimated_delivery_date then 'late'
-            else 'on_time_or_early'
-        end as delivery_status,
-        extract(epoch from (order_delivered_customer_date - order_estimated_delivery_date)) / 86400.0 as delivery_delay_days
-    from base_orders
+        o.order_id,
+        o.customer_id,
+        c.customer_unique_id,
+        o.order_status,
+        o.order_purchase_timestamp,
+        o.order_purchase_timestamp::date as order_date,
+        case when o.order_status = 'delivered'
+            then o.order_delivered_customer_date::date - o.order_estimated_delivery_date::date
+        end as delivery_delay_days
+    from {{ ref('stg_orders') }} o
+    join {{ ref('stg_customers') }} c on o.customer_id = c.customer_id
 )
+
 select
     o.order_id,
     o.customer_id,
-    c.customer_unique_id,
+    o.customer_unique_id,
     o.order_status,
     case when o.order_status = 'delivered' then 1 else 0 end as is_delivered,
     case when o.order_status = 'canceled' then 1 else 0 end as is_canceled,
     o.order_purchase_timestamp,
-    o.order_purchase_timestamp::date as order_date,
-    coalesce(oi.order_revenue, 0) as order_revenue,
+    o.order_date,
+    coalesce(i.order_revenue, 0) as order_revenue,
     r.review_score,
-    coalesce(od.is_late_delivery, 0) as is_late_delivery,
-    coalesce(od.delivery_status, 'unknown') as delivery_status,
-    od.delivery_delay_days,
-    coalesce(p.order_total_payment_value, 0) as order_total_payment_value,
-    coalesce(p.payment_installments_max, 0) as payment_installments_max,
+    case
+        when o.delivery_delay_days > 0 then 1
+        when o.delivery_delay_days <= 0 then 0
+    end as is_late_delivery,
+    case
+        when o.order_status <> 'delivered' then 'not_delivered'
+        when o.delivery_delay_days is null then 'unknown'
+        when o.delivery_delay_days > 0 then 'late'
+        else 'on_time_or_early'
+    end as delivery_status,
+    o.delivery_delay_days,
+    p.order_total_payment_value,
+    p.payment_installments_max,
     coalesce(p.payment_type_nunique, 0) as payment_type_nunique
-from base_orders o
-left join {{ ref('stg_customers') }} c on o.customer_id = c.customer_id
-left join order_items_agg oi on o.order_id = oi.order_id
-left join payments_agg p on o.order_id = p.order_id
-left join reviews_agg r on o.order_id = r.order_id
-left join order_items_delay od on o.order_id = od.order_id
+from orders o
+left join item_totals i on o.order_id = i.order_id
+left join payment_totals p on o.order_id = p.order_id
+left join ranked_reviews r on o.order_id = r.order_id and r.review_rank = 1

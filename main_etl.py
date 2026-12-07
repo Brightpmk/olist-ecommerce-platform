@@ -1,111 +1,70 @@
-import os
-import sys
-import yaml
 import logging
+import os
+from pathlib import Path
 import subprocess
-from prefect import task, flow
+import sysconfig
+
+from prefect import flow, task
+import yaml
+
 from app.config import Config
-from db.init_db import init_db
 from etl.extract import extract_all
 from etl.load import load_to_postgres
+from etl.report import build_quality_report, save_quality_report
 from etl.transform import transform
 from etl.validate import validate
-from etl.report import build_quality_report, save_quality_report
-
-# Setup basic logging
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("olist_etl_orchestrator")
 
 
-def notify_failure(flow_obj, flow_run, state):
-    # log some info and pretend we notified someone
-    logger.error("pipeline failed!")
-    logger.error(f"flow: {flow_obj.name} | run id: {flow_run.id}")
-    logger.error(f"reason: {state.message}")
+ROOT = Path(__file__).resolve().parent
+logger = logging.getLogger(__name__)
 
 
 @task
-def initialize_schema_task(database_url: str):
-    logger.info("Initializing database schema...")
-    init_db(database_url=database_url, schema_path="db/schema.sql")
+def prepare_snapshot(raw_dir: Path, tables: dict[str, str], report_path: Path) -> dict:
+    raw = extract_all(raw_dir, tables)
+    cleaned = transform(raw)
+    validate(cleaned)
+    save_quality_report(build_quality_report(raw, cleaned), report_path)
+    return cleaned
 
 
 @task(retries=2, retry_delay_seconds=5)
-def extract_task(raw_dir: str, tables: dict) -> dict:
-    logger.info("Extracting raw CSV datasets...")
-    return extract_all(raw_dir=raw_dir, tables=tables)
+def load_snapshot(cleaned: dict) -> None:
+    load_to_postgres(Config.DATABASE_URL, cleaned)
 
 
 @task
-def transform_task(dfs: dict) -> dict:
-    logger.info("Running transformations...")
-    return transform(dfs)
-
-
-@task
-def validate_task(dfs: dict, cleaned: dict, quality_report_path: str):
-    logger.info("Validating clean datasets...")
-    validate(cleaned)
-    logger.info("Validation passed. Building data quality report...")
-    report = build_quality_report(dfs, cleaned)
-    save_quality_report(report, quality_report_path)
-
-
-@task(retries=3, retry_delay_seconds=10)
-def load_task(database_url: str, cleaned: dict):
-    logger.info("Loading cleaned transactional tables to PostgreSQL...")
-    load_to_postgres(database_url=database_url, cleaned=cleaned)
-
-
-@task(retries=2, retry_delay_seconds=15)
-def run_dbt_task():
-    logger.info("Triggering dbt compile and run for analytics marts...")
-    
-    # use venv dbt if available, fall back to system path
-    venv_dbt = os.path.abspath(os.path.join(".venv", "Scripts", "dbt.exe"))
-    if not os.path.exists(venv_dbt):
-        venv_dbt = "dbt"
-        
-    cmd = [
-        venv_dbt,
-        "run",
-        "--project-dir",
-        "dbt",
-        "--profiles-dir",
-        "dbt"
+def build_marts() -> None:
+    dbt_dir = ROOT / "dbt"
+    dbt = Path(sysconfig.get_path("scripts")) / ("dbt.exe" if os.name == "nt" else "dbt")
+    command = [
+        str(dbt), "build",
+        "--project-dir", str(dbt_dir), "--profiles-dir", str(dbt_dir),
     ]
-    
-    logger.info(f"Running command: {' '.join(cmd)}")
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    
-    if result.stdout:
-        print(result.stdout)
-    if result.stderr:
-        print(result.stderr)
-        
-    if result.returncode != 0:
-        raise RuntimeError(f"dbt build failed with return code {result.returncode}")
+    dbt_env = {
+        **os.environ,
+        "DB_HOST": Config.DB_HOST,
+        "DB_PORT": Config.DB_PORT,
+        "DB_NAME": Config.DB_NAME,
+        "DB_USER": Config.DB_USER,
+        "DB_PASSWORD": Config.DB_PASSWORD,
+    }
+    subprocess.run(command, env=dbt_env, check=True)
 
 
-@flow(name="Olist ETL and BI Marts Pipeline", on_failure=[notify_failure])
-def olist_etl_flow():
-    # Load configuration
-    with open("config/config.yaml", "r", encoding="utf-8") as f:
-        cfg = yaml.safe_load(f)
+@flow(name="Olist snapshot and analytics marts", log_prints=True)
+def olist_etl_flow() -> None:
+    with (ROOT / "config/config.yaml").open(encoding="utf-8") as file:
+        config = yaml.safe_load(file)
 
-    raw_dir = cfg["paths"]["raw_dir"]
-    tables = cfg["tables"]
-    quality_report_path = cfg["paths"]["quality_report_path"]
-    database_url = Config.DATABASE_URL
-
-    initialize_schema_task(database_url)
-
-    raw_dfs = extract_task(raw_dir, tables)
-    cleaned_dfs = transform_task(raw_dfs)
-    validate_task(raw_dfs, cleaned_dfs, quality_report_path)
-
-    load_raw = load_task(database_url, cleaned_dfs)
-    run_dbt_task(wait_for=[load_raw])  # dbt runs after load finishes
+    paths = config["paths"]
+    cleaned = prepare_snapshot(ROOT / paths["raw_dir"], config["tables"], ROOT / paths["quality_report_path"])
+    load_snapshot(cleaned)
+    try:
+        build_marts()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        logger.exception("Mart build failed after the source snapshot was committed.")
+        raise RuntimeError("Source snapshot committed. dbt build failed. Fix dbt and rebuild the marts.") from exc
 
 
 if __name__ == "__main__":

@@ -36,6 +36,7 @@ outputs/
 Thumbs.db
 
 # dbt artifacts
+dbt/.user.yml
 dbt/target/
 dbt/logs/
 dbt/dbt_packages/

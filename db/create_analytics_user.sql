@@ -31,7 +31,6 @@ GRANT SELECT ON public.orders TO app_analytics_user;
 GRANT SELECT ON public.order_items TO app_analytics_user;
 GRANT SELECT ON public.order_payments TO app_analytics_user;
 GRANT SELECT ON public.order_reviews TO app_analytics_user;
-GRANT SELECT ON public.fact_order_item_sales TO app_analytics_user;
 GRANT SELECT ON public.dim_date TO app_analytics_user;
 GRANT SELECT ON public.dim_products TO app_analytics_user;
 GRANT SELECT ON public.dim_sellers TO app_analytics_user;

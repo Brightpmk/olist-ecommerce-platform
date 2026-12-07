@@ -1,16 +1,9 @@
-from __future__ import annotations
-
 from pathlib import Path
 
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import URL
+from sqlalchemy.engine import Connection
 
 
-def init_db(database_url: str | URL, schema_path: str = "db/schema.sql") -> None:
-    """Initialize the PostgreSQL database from the schema SQL file."""
-    schema_sql = Path(schema_path).read_text(encoding="utf-8")
-
-    engine = create_engine(database_url)
-    with engine.connect() as conn:
-        conn.execute(text(schema_sql))
-        conn.commit()
+def init_db(connection: Connection) -> None:
+    """Ensure source tables exist using the loader's transaction."""
+    schema = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
+    connection.exec_driver_sql(schema)

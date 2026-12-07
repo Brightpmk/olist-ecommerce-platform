@@ -30,10 +30,10 @@ An **end-to-end e-commerce analytics platform** built on the **Olist Brazilian E
        ┌─────────────────────────────────────────────────────────┐
        │             PREFECT ORCHESTRATION ENGINE                │
        │                                                         │
-       │ 1. Initialize DB Schema  ──►  (postgres superuser)      │
-       │ 2. Extract & Validate CSVs                              │
-       │ 3. Transform & Load Raw  ──►  [PostgreSQL (staging)]    │
-       │ 4. Run dbt Build Marts   ──►  [PostgreSQL (public)]     │
+   │ 1. Extract, Clean & Validate CSVs                       │
+   │ 2. Ensure Source Tables Exist                           │
+   │ 3. Replace Source Tables  ──►  [PostgreSQL (public)]     │
+   │ 4. Build & Test dbt Marts ──►  [PostgreSQL (public)]     │
        └─────────────────────────────────────────────────────────┘
                                      │
                                      ▼
@@ -80,15 +80,14 @@ The transformation layer maps staging views to clean analytical dimension and fa
 
 ### 🔄 Data Ingestion & Orchestration (Prefect)
 - **Centralized Workflows**: Orchestrated using Prefect flows and tasks with explicit wait conditions and state dependency graphs.
-- **Failover & Retries**: Tasks are configured with retry policies and delays to recover from transient failures.
-- **Notifications**: Automated failure callbacks simulating alerts routed to Slack channels and email lists (`on_failure` hook).
-- **Data Quality (Great Expectations-like)**: Auto-generates exhaustive HTML/markdown data quality reports covering type validation, null limits, and primary-key anomalies.
+- **Source replacement**: Validates the CSV snapshot before touching PostgreSQL, then replaces all eight source tables in one transaction. The load task retries failures.
+- **Data quality**: Rejects malformed values and conflicting keys and writes a JSON summary of row counts and nulls.
 
 ### 📐 Analytics Engineering (dbt)
 - **Logical Layer Separation**: Raw transactional schemas are mapped as staging views (`staging.stg_*`) to preserve source layout.
 - **Star Schema Marts**: Materializes dimensions (`dim_customers`, `dim_products`, `dim_sellers`, `dim_date`) and facts (`fact_orders`, `fact_sales`) in the `public` schema.
 - **RFM Customer Segmentation**: Custom analytical SQL metrics calculating Recency, Frequency, and Monetary scores per customer to power marketing insights.
-- **Incremental Materialization**: Fact tables utilize a custom macro (`incremental_filter`) to rebuild only the latest transactions (e.g. 3-day lookback) for fast, optimized daily runs.
+- **Snapshot marts**: dbt rebuilds the facts and dimensions and runs data tests after the source transaction commits. A failed build can leave marts at different refresh states.
 
 ### 🔒 Hardened Database Security
 - **Least-Privilege Role**: Configures a dedicated `app_analytics_user` role restricted exclusively to `SELECT` access on staging views and analytics marts.
@@ -197,8 +196,7 @@ olist-ecommerce-platform/
 │   ├── dbt_project.yml             # dbt configuration (schema mappings)
 │   ├── profiles.yml                # Target connection profiles (env-injected)
 │   ├── macros/
-│   │   ├── generate_schema_name.sql # Custom schema compilation resolver
-│   │   └── incremental_filter.sql  # High-performance incremental mart loading
+│   │   └── generate_schema_name.sql # Routes staging and marts to their schemas
 │   └── models/
 │       ├── staging/                # stg_*.sql views for raw tables
 │       └── marts/                  # dim_*.sql and fact_*.sql analytics tables
@@ -207,8 +205,7 @@ olist-ecommerce-platform/
 │   ├── transform.py                # Ingestion schema mapping
 │   ├── validate.py                 # Out-of-bounds & data type validations
 │   ├── load.py                     # PostgreSQL bulk loading
-│   ├── report.py                   # Data Quality report generation
-│   └── logger.py                   # Python logger configuration
+│   └── report.py                   # JSON quality report
 ├── app/                            # AI Assistant Streamlit Application
 │   ├── main.py                     # Main dashboard layout and routing
 │   ├── config.py                   # Environment setup configuration loader
@@ -227,7 +224,8 @@ olist-ecommerce-platform/
 ├── outputs/                        # Figures & summary CSV files output
 ├── tests/                          # Validation and profiling tests
 ├── main_etl.py                     # Prefect flow orchestrator entrypoint
-├── requirements.txt                # Unified pip dependencies list
+├── pyproject.toml                   # Project dependencies
+├── uv.lock                          # Locked dependencies
 └── README.md
 ```
 
@@ -241,7 +239,7 @@ olist-ecommerce-platform/
    cd olist-ecommerce-platform
    ```
 
-2. **Sync the project virtual environment**:
+2. **Sync the project virtual environment** with Python 3.11–3.13:
    This will automatically create a `.venv` virtual environment and install all pinned dependencies from `pyproject.toml` and `uv.lock`:
    ```bash
    uv sync
@@ -281,7 +279,7 @@ olist-ecommerce-platform/
    ```
 
 3. **Deploy Read-Only Security Role (Optional but Recommended)**:
-   Connect to your database as superuser and execute the security hardening script to create `app_analytics_user`:
+   After the first successful pipeline run, connect to your database as superuser and execute the role script to create `app_analytics_user`:
    ```bash
    psql -U postgres -d ai_analytics_ecommerce -f db/create_analytics_user.sql
    ```
@@ -321,16 +319,15 @@ This is the easiest way to launch the entire stack (PostgreSQL, Prefect ETL/dbt 
 If you prefer to run the components directly on your host machine (with or without activating the virtual environment):
 
 1. **Run the Ingestion & Transformation Flow**
-   Execute the Prefect orchestrator to initialize schemas, clean and validate inputs, load transactional tables, and compile dbt analytical marts:
+   Run the Prefect flow to validate the CSVs, replace the source snapshot in one transaction, and build and test the dbt marts:
    ```bash
    uv run main_etl.py
    ```
 
 2. **Run Standalone dbt Executions**
-   To compile and run models directly in your local PostgreSQL workspace:
+   To rebuild and test the marts after a successful source load, run this from the repository root:
    ```bash
-   cd dbt
-   uv run dbt run --profiles-dir .
+   uv run --env-file .env dbt build --project-dir dbt --profiles-dir dbt
    ```
 
 3. **Generate Static Analytical Insights**

@@ -1,65 +1,38 @@
-from __future__ import annotations
-
 import pandas as pd
-from typing import Dict
-
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
+from db.init_db import init_db
 
-# category_translation gets renamed in postgres - kept the old key here so the ETL doesn't break
-TABLE_NAME_MAP: Dict[str, str] = {
+
+# Parent relations precede child relations for inserts. Deletes reverse the order.
+SOURCE_TABLES = {
     "customers": "customers",
+    "products": "products",
+    "sellers": "sellers",
+    "category_translation": "product_category_translation",
     "orders": "orders",
     "order_items": "order_items",
     "order_payments": "order_payments",
     "order_reviews": "order_reviews",
-    "products": "products",
-    "sellers": "sellers",
-    "category_translation": "product_category_translation",
-    "fact_order_item_sales": "fact_order_item_sales",
 }
 
 
-def load_to_postgres(database_url: str | URL, cleaned: Dict[str, pd.DataFrame]) -> None:
-    engine = create_engine(database_url)
+def load_to_postgres(database_url: str | URL, cleaned: dict[str, pd.DataFrame]) -> None:
+    engine = create_engine(database_url, hide_parameters=True)
+    try:
+        with engine.begin() as connection:
+            init_db(connection)
+            relations = ", ".join(f"public.{table}" for table in SOURCE_TABLES.values())
+            connection.execute(text(f"LOCK TABLE {relations} IN SHARE ROW EXCLUSIVE MODE"))
 
-    # delete children first or FK constraints will complain
-    delete_order = [
-        "fact_order_item_sales",
-        "order_items",
-        "order_payments",
-        "order_reviews",
-        "orders",
-        "customers",
-        "products",
-        "sellers",
-        "product_category_translation",
-    ]
+            for table in reversed(SOURCE_TABLES.values()):
+                connection.execute(text(f"DELETE FROM public.{table}"))
 
-    # then insert parents before children
-    insert_order = [
-        "customers",
-        "products",
-        "sellers",
-        "category_translation",
-        "orders",
-        "order_items",
-        "order_payments",
-        "order_reviews",
-        "fact_order_item_sales",
-    ]
-
-    with engine.connect() as conn:
-        for table_name in delete_order:
-            conn.execute(text(f"DELETE FROM {table_name};"))
-        conn.commit()
-
-    for key in insert_order:
-        pg_table_name = TABLE_NAME_MAP[key]
-        cleaned[key].to_sql(
-            pg_table_name,
-            engine,
-            if_exists="append",
-            index=False,
-        )
+            for key, table in SOURCE_TABLES.items():
+                cleaned[key].to_sql(
+                    table, connection, schema="public", if_exists="append",
+                    index=False, chunksize=5_000,
+                )
+    finally:
+        engine.dispose()

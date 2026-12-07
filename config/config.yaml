@@ -1,7 +1,5 @@
 paths:
   raw_dir: data/raw
-  processed_dir: data/processed
-  marts_dir: data/marts
   quality_report_path: data/processed/data_quality_report.json
 
 tables:

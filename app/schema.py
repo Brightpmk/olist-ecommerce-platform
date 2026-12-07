@@ -57,6 +57,7 @@ SCHEMA_TABLES: dict[str, list[str]] = {
         "seller_id",
         "customer_unique_id",
         "order_date",
+        "is_delivered",
         "price",
         "freight_value",
         "revenue",
@@ -64,6 +65,7 @@ SCHEMA_TABLES: dict[str, list[str]] = {
 }
 
 SCHEMA_RELATIONSHIPS: list[str] = [
+    "fact_sales.order_id = fact_orders.order_id (many items to one order)",
     "fact_sales.customer_unique_id = dim_customers.customer_unique_id",
     "fact_sales.product_id = dim_products.product_id",
     "fact_sales.seller_id = dim_sellers.seller_id",
