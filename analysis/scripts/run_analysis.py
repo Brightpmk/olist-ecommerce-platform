@@ -66,7 +66,13 @@ def save_monthly_kpi(order_level: pd.DataFrame) -> None:
         )
         .sort_values("order_month")
     )
-    monthly["mom_revenue_growth_pct"] = monthly["total_revenue"].pct_change() * 100
+    # Missing months stay out of the report. Growth requires a nonzero prior calendar month.
+    months = monthly["order_month"].astype("period[M]")
+    previous_revenue = monthly["total_revenue"].shift()
+    comparable = months.eq(months.shift() + 1) & previous_revenue.ne(0)
+    monthly["mom_revenue_growth_pct"] = (
+        monthly["total_revenue"].div(previous_revenue.where(comparable)).sub(1) * 100
+    )
     monthly.to_csv(f"{TABLE_DIR}/monthly_kpi.csv", index=False)
     
     plt.figure(figsize=(10, 5))
